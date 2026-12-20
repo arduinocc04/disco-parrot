@@ -1,0 +1,13 @@
+[Unit]
+Description=Disco Elysium daily quote Wayland wallpaper
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/Documents/GitHub/disco-parrot/wallpaper/build/disco-parrot-wallpaper daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,3 +1,20 @@
 {
-  "speakers": []
+  "speakers": [],
+  "quote_ids": [],
+  "wallpaper": {
+    "change_time": "00:00",
+    "interval_minutes": 0,
+    "background": "~/Documents/GitHub/dotfiles/wallpapers",
+    "monitors": [],
+    "overlay_opacity": 0.62,
+    "font": "Noto Serif",
+    "font_size": 64,
+    "speaker_font": "Noto Sans",
+    "speaker_font_size": 22,
+    "colors": {
+      "quote": "#f3eee2",
+      "speaker": "#d8b46a"
+    },
+    "alignment": "center"
+  }
 }
