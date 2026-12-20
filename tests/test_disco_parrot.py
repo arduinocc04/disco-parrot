@@ -82,6 +82,17 @@ class DiscoParrotTest(unittest.TestCase):
                 self.assertNotEqual(current, previous)
             previous = current
 
+    def test_three_quote_cycle_never_repeats_back_to_back(self):
+        quotes = self.quotes[:3]
+        start = dt.datetime(2026, 1, 1, 9, 0)
+        previous = None
+        for offset in range(366):
+            current = self.mod.pick_quote(quotes, start + dt.timedelta(days=offset))
+            if previous is not None:
+                self.assertNotEqual(current, previous)
+            previous = current
+            self.assertIn(current, quotes)
+
     def test_hourly_rotation_never_repeats_back_to_back(self):
         start = dt.datetime(2026, 12, 19, 0, 0)
         previous = None

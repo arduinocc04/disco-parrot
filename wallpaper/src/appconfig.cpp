@@ -1,0 +1,297 @@
+#include "appconfig.h"
+
+#include "schedule.h"
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QJsonValue>
+
+#include <cmath>
+
+namespace disco {
+namespace {
+
+bool readString(const QJsonObject &object,
+                const QString &key,
+                const QString &path,
+                QString *out,
+                QString *error)
+{
+    const QJsonValue value = object.value(key);
+    if (!value.isString()) {
+        *error = QStringLiteral("%1 must be a string").arg(path);
+        return false;
+    }
+    *out = value.toString();
+    return true;
+}
+
+bool readStringList(const QJsonObject &object,
+                    const QString &key,
+                    const QString &path,
+                    QStringList *out,
+                    QString *error)
+{
+    const QJsonValue value = object.value(key);
+    if (!value.isArray()) {
+        *error = QStringLiteral("%1 must be a list of strings").arg(path);
+        return false;
+    }
+
+    QStringList result;
+    const QJsonArray array = value.toArray();
+    for (qsizetype i = 0; i < array.size(); ++i) {
+        if (!array.at(i).isString()) {
+            *error = QStringLiteral("%1[%2] must be a string").arg(path).arg(i);
+            return false;
+        }
+        result.append(array.at(i).toString());
+    }
+    *out = result;
+    return true;
+}
+
+bool readInteger(const QJsonObject &object,
+                 const QString &key,
+                 const QString &path,
+                 int minimum,
+                 int maximum,
+                 int *out,
+                 QString *error)
+{
+    const QJsonValue value = object.value(key);
+    const double number = value.toDouble(std::nan(""));
+    if (!value.isDouble() || !std::isfinite(number) || std::floor(number) != number
+        || number < minimum || number > maximum) {
+        *error = QStringLiteral("%1 must be an integer from %2 to %3")
+                     .arg(path)
+                     .arg(minimum)
+                     .arg(maximum);
+        return false;
+    }
+    *out = static_cast<int>(number);
+    return true;
+}
+
+bool readColor(const QJsonObject &colors,
+               const QString &key,
+               const QString &path,
+               QColor *out,
+               QString *error)
+{
+    QString value;
+    if (!readString(colors, key, path, &value, error)) {
+        return false;
+    }
+    const QColor color(value);
+    if (!color.isValid()) {
+        *error = QStringLiteral("%1 is not a valid color: %2").arg(path, value);
+        return false;
+    }
+    *out = color;
+    return true;
+}
+
+bool parseWallpaper(const QJsonObject &root, WallpaperSettings *settings, QString *error)
+{
+    const QJsonValue wallpaperValue = root.value(QStringLiteral("wallpaper"));
+    if (wallpaperValue.isUndefined() || wallpaperValue.isNull()) {
+        *settings = WallpaperSettings{};
+        return true;
+    }
+    if (!wallpaperValue.isObject()) {
+        *error = QStringLiteral("wallpaper must be a JSON object");
+        return false;
+    }
+
+    const QJsonObject object = wallpaperValue.toObject();
+    WallpaperSettings result;
+
+    if (object.contains(QStringLiteral("change_time"))) {
+        QString value;
+        if (!readString(object,
+                        QStringLiteral("change_time"),
+                        QStringLiteral("wallpaper.change_time"),
+                        &value,
+                        error)) {
+            return false;
+        }
+        const std::optional<int> seconds = parseChangeTime(value, error);
+        if (!seconds) {
+            return false;
+        }
+        result.changeTimeSeconds = *seconds;
+    }
+
+    if (object.contains(QStringLiteral("background"))
+        && !readString(object,
+                       QStringLiteral("background"),
+                       QStringLiteral("wallpaper.background"),
+                       &result.background,
+                       error)) {
+        return false;
+    }
+
+    if (object.contains(QStringLiteral("monitors"))
+        && !readStringList(object,
+                           QStringLiteral("monitors"),
+                           QStringLiteral("wallpaper.monitors"),
+                           &result.monitors,
+                           error)) {
+        return false;
+    }
+
+    if (object.contains(QStringLiteral("overlay_opacity"))) {
+        const QJsonValue value = object.value(QStringLiteral("overlay_opacity"));
+        const double opacity = value.toDouble(std::nan(""));
+        if (!value.isDouble() || !std::isfinite(opacity) || opacity < 0.0 || opacity > 1.0) {
+            *error = QStringLiteral(
+                "wallpaper.overlay_opacity must be a number from 0.0 to 1.0");
+            return false;
+        }
+        result.overlayOpacity = opacity;
+    }
+
+    if (object.contains(QStringLiteral("font"))
+        && !readString(object,
+                       QStringLiteral("font"),
+                       QStringLiteral("wallpaper.font"),
+                       &result.quoteFontFamily,
+                       error)) {
+        return false;
+    }
+    if (object.contains(QStringLiteral("font_size"))
+        && !readInteger(object,
+                        QStringLiteral("font_size"),
+                        QStringLiteral("wallpaper.font_size"),
+                        8,
+                        400,
+                        &result.quoteFontSize,
+                        error)) {
+        return false;
+    }
+    if (object.contains(QStringLiteral("speaker_font"))
+        && !readString(object,
+                       QStringLiteral("speaker_font"),
+                       QStringLiteral("wallpaper.speaker_font"),
+                       &result.speakerFontFamily,
+                       error)) {
+        return false;
+    }
+    if (object.contains(QStringLiteral("speaker_font_size"))
+        && !readInteger(object,
+                        QStringLiteral("speaker_font_size"),
+                        QStringLiteral("wallpaper.speaker_font_size"),
+                        6,
+                        200,
+                        &result.speakerFontSize,
+                        error)) {
+        return false;
+    }
+
+    if (object.contains(QStringLiteral("colors"))) {
+        const QJsonValue colorsValue = object.value(QStringLiteral("colors"));
+        if (!colorsValue.isObject()) {
+            *error = QStringLiteral("wallpaper.colors must be a JSON object");
+            return false;
+        }
+        const QJsonObject colors = colorsValue.toObject();
+        if (!readColor(colors,
+                       QStringLiteral("quote"),
+                       QStringLiteral("wallpaper.colors.quote"),
+                       &result.quoteColor,
+                       error)
+            || !readColor(colors,
+                          QStringLiteral("speaker"),
+                          QStringLiteral("wallpaper.colors.speaker"),
+                          &result.speakerColor,
+                          error)) {
+            return false;
+        }
+    }
+
+    if (object.contains(QStringLiteral("alignment"))) {
+        QString value;
+        if (!readString(object,
+                        QStringLiteral("alignment"),
+                        QStringLiteral("wallpaper.alignment"),
+                        &value,
+                        error)) {
+            return false;
+        }
+        const QString normalized = value.trimmed().toLower();
+        if (normalized == QStringLiteral("left")) {
+            result.alignment = TextAlignment::Left;
+        } else if (normalized == QStringLiteral("center")) {
+            result.alignment = TextAlignment::Center;
+        } else if (normalized == QStringLiteral("right")) {
+            result.alignment = TextAlignment::Right;
+        } else {
+            *error = QStringLiteral(
+                "wallpaper.alignment must be \"left\", \"center\", or \"right\"");
+            return false;
+        }
+    }
+
+    *settings = result;
+    return true;
+}
+
+} // namespace
+
+bool parseConfigJson(const QByteArray &data, AppConfig *config, QString *error)
+{
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(data, &parseError);
+    if (parseError.error != QJsonParseError::NoError) {
+        *error = QStringLiteral("invalid JSON at offset %1: %2")
+                     .arg(parseError.offset)
+                     .arg(parseError.errorString());
+        return false;
+    }
+    if (!document.isObject()) {
+        *error = QStringLiteral("expected a JSON object");
+        return false;
+    }
+
+    const QJsonObject root = document.object();
+    AppConfig result;
+
+    if (root.contains(QStringLiteral("speakers"))
+        && !readStringList(root,
+                           QStringLiteral("speakers"),
+                           QStringLiteral("speakers"),
+                           &result.speakers,
+                           error)) {
+        return false;
+    }
+
+    if (!parseWallpaper(root, &result.wallpaper, error)) {
+        return false;
+    }
+
+    *config = result;
+    return true;
+}
+
+bool loadConfigFile(const QString &path, AppConfig *config, QString *error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = QStringLiteral("%1: cannot read config: %2")
+                     .arg(path, file.errorString());
+        return false;
+    }
+
+    QString detail;
+    if (!parseConfigJson(file.readAll(), config, &detail)) {
+        *error = QStringLiteral("%1: %2").arg(path, detail);
+        return false;
+    }
+    return true;
+}
+
+} // namespace disco

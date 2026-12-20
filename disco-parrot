@@ -201,9 +201,21 @@ def select_quotes(
     return filtered, unmatched
 
 
-def _index_for(quotes: list[dict[str, str]], period: str) -> int:
+def _pick_index(quotes: list[dict[str, str]], period: str, ordinal: int) -> int:
+    """Pick an index whose half alternates every period.
+
+    Even ordinals select from the first half and odd ordinals from the second
+    half, so two adjacent periods can never choose the same quote.
+    """
+    count = len(quotes)
+    if count <= 1:
+        return 0
     digest = hashlib.sha256(period.encode("utf-8")).digest()
-    return int.from_bytes(digest[:8], "big") % len(quotes)
+    value = int.from_bytes(digest[:8], "big")
+    split = count // 2
+    if ordinal % 2 == 0:
+        return value % split
+    return split + value % (count - split)
 
 
 def pick_quote(
@@ -212,13 +224,11 @@ def pick_quote(
     hourly: bool = False,
 ) -> dict[str, str]:
     period_format = "%Y-%m-%d-%H" if hourly else "%Y-%m-%d"
-    step = dt.timedelta(hours=1) if hourly else dt.timedelta(days=1)
-
-    index = _index_for(quotes, when.strftime(period_format))
-    previous_index = _index_for(quotes, (when - step).strftime(period_format))
-    if index == previous_index:
-        index = (index + 1) % len(quotes)
-    return quotes[index]
+    ordinal = when.date().toordinal()
+    if hourly:
+        ordinal = ordinal * 24 + when.hour
+    period = when.strftime(period_format)
+    return quotes[_pick_index(quotes, period, ordinal)]
 
 
 def format_quote(quote: dict[str, str]) -> str:

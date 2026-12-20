@@ -1,15 +1,199 @@
 # disco-parrot
 
-A random Disco Elysium quote every day, delivered as a desktop notification.
+A daily Disco Elysium quote for your desktop, in two forms:
 
-The quote for a given day (or hour) is chosen deterministically from the
-curated dialogue ids in `quote_ids.txt`, resolved against the Elysia SQLite
-database in `sources/elysia`, so it stays the same no matter how often the
-script runs and automatically changes at midnight (or on the hour with
-`--hourly`). The picker also avoids showing the same quote two periods in a
-row.
+- `wallpaper/` — a native Wayland wallpaper built with Qt 6 and LayerShellQt
+  that draws curated quotes on a configurable background and rotates them
+  every day at a configurable local time.
+- `disco-parrot` — a Python CLI that prints the same daily quote or delivers
+  it as a desktop notification.
 
-## Usage
+Both use the same curated dialogue ids in `quote_ids.txt`, the same Elysia
+SQLite database, and the same speaker whitelist in `config.json`.
+
+## Native Wayland wallpaper (Qt 6)
+
+The Qt program creates one `wlr-layer-shell` background surface per selected
+monitor. It renders the background image, darkened overlay, wrapped quote,
+and speaker directly in a Wayland window; it does not generate image files or
+delegate wallpaper changes to another program.
+
+It requires:
+
+- A Wayland compositor with `wlr-layer-shell-unstable-v1` support (for
+  example Hyprland, Sway, or River).
+- Qt 6 with the Qt GUI and SQLite SQL driver modules.
+- LayerShellQt 6.
+- Qt's Wayland platform plugin (the program refuses to run on X11 or a
+  non-Wayland Qt platform).
+
+On Arch, the packages used by this checkout are `qt6-base` and
+`layer-shell-qt`. `noto-fonts` supplies the default fonts, though Qt falls
+back through fontconfig if they are not installed.
+
+### Build
+
+```sh
+mkdir -p wallpaper/build
+qmake6 -o wallpaper/build/Makefile wallpaper/disco-parrot-wallpaper.pro
+make -C wallpaper/build -j"$(nproc)"
+```
+
+The default config, quote-id list, and database paths are compiled from the
+repository root, so the binary can be launched from any directory. Use
+`--config FILE`, `--ids FILE`, or `--db FILE` to override them.
+
+### Run
+
+```sh
+./wallpaper/build/disco-parrot-wallpaper daemon
+```
+
+The daemon stays running, repaints on each daily cutover, watches
+`config.json` for edits, and handles monitor hotplug. Running the program
+without a subcommand prints usage and exits instead of starting the daemon.
+
+```text
+Usage: disco-parrot-wallpaper <command> [options]
+
+Commands:
+  daemon    Start the native Wayland wallpaper daemon
+  next      Advance the running daemon to the next quote
+  preview   Render one wallpaper image and exit
+```
+
+Stop any other wallpaper layer manager (for example `wayle wallpaper cycle` /
+awww) while this is running: two background layer surfaces have no portable
+stacking guarantee.
+
+For Hyprland, autostart it with the rest of the session:
+
+```lua
+hl.exec_cmd("~/Documents/GitHub/disco-parrot/wallpaper/build/disco-parrot-wallpaper daemon")
+```
+
+A systemd user unit is also provided:
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp systemd/disco-parrot-wallpaper.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now disco-parrot-wallpaper.service
+```
+
+The unit assumes this repository is at `~/Documents/GitHub/disco-parrot`.
+Edit `ExecStart` if it lives elsewhere. If the user manager does not import
+the Wayland session environment, make sure `WAYLAND_DISPLAY` and
+`XDG_RUNTIME_DIR` are available to its services.
+
+### Cycle to the next quote
+
+With the wallpaper service running, advance it immediately:
+
+```sh
+./wallpaper/build/disco-parrot-wallpaper next
+```
+
+The command contacts the running service through a user-only local socket at
+`$XDG_RUNTIME_DIR/disco-parrot-wallpaper.sock` (falling back to a
+user-specific path in the temporary directory when `XDG_RUNTIME_DIR` is not
+set). It prints the new quote, changes the quote shown on every wallpaper
+window, and leaves the background unchanged. Running `next` again advances
+again, wrapping around the eligible quote list.
+
+The selected quote is remembered in
+`$XDG_STATE_HOME/disco-parrot-wallpaper/state.json` (normally
+`~/.local/state/disco-parrot-wallpaper/state.json`). The override survives
+configuration reloads and service restarts, but only for the current logical
+day: at the next scheduled `change_time` it is cleared and normal date-based
+selection resumes. If a speaker-whitelist or quote-id change removes the
+overridden quote, the service logs a warning, clears the override, and
+returns to scheduled selection. `next` exits non-zero with an error when the
+wallpaper service is not running.
+
+### Preview one wallpaper
+
+Use `--output` to render a PNG and exit without creating a Wayland window:
+
+```sh
+./wallpaper/build/disco-parrot-wallpaper preview \
+  --at 2026-12-21T09:30 \
+  --size 1920x1080 \
+  --output /tmp/disco-preview.png
+```
+
+`--at` accepts an ISO date or date-time and is useful for previewing the
+cutover. `--size` defaults to `1920x1080`.
+
+### Wallpaper configuration
+
+All settings live in `config.json` at the repository root. The shipped config
+points `background` at your existing `~/Documents/GitHub/dotfiles/wallpapers`
+directory; set it to another file, directory, or `""` to use the built-in
+backdrop.
+
+```json
+{
+  "speakers": ["Shivers", "Inland Empire", "Volition"],
+  "wallpaper": {
+    "change_time": "09:00",
+    "background": "~/Documents/GitHub/dotfiles/wallpapers",
+    "monitors": [],
+    "overlay_opacity": 0.62,
+    "font": "Noto Serif",
+    "font_size": 64,
+    "speaker_font": "Noto Sans",
+    "speaker_font_size": 22,
+    "colors": {
+      "quote": "#f3eee2",
+      "speaker": "#d8b46a"
+    },
+    "alignment": "center"
+  }
+}
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `speakers` | `[]` | Shared speaker whitelist. An empty list allows every speaker. |
+| `wallpaper.change_time` | `"00:00"` | Local 24-hour `HH:MM` time when the quote and background change. |
+| `wallpaper.background` | `""` | Empty uses the built-in backdrop. Otherwise an image file or directory. `~` and paths relative to `config.json` are supported. A directory selects a supported image deterministically for each logical day and never repeats the same background two days in a row. |
+| `wallpaper.monitors` | `[]` | Empty draws on every monitor. Otherwise a list of output names, matched case-insensitively (for example `["eDP-1"]`; see `hyprctl monitors`). |
+| `wallpaper.overlay_opacity` | `0.62` | Black overlay strength over the background, from `0.0` to `1.0`. |
+| `wallpaper.font` | `"Noto Serif"` | Quote font family. |
+| `wallpaper.font_size` | `64` | Maximum quote font size at 1920x1080; scaled for the monitor and reduced automatically when needed to fit the quote. |
+| `wallpaper.speaker_font` | `"Noto Sans"` | Speaker font family. |
+| `wallpaper.speaker_font_size` | `22` | Maximum speaker font size at 1920x1080. |
+| `wallpaper.colors.quote` | `"#f3eee2"` | Quote color. |
+| `wallpaper.colors.speaker` | `"#d8b46a"` | Speaker color. |
+| `wallpaper.alignment` | `"center"` | Text alignment: `"left"`, `"center"`, or `"right"`. |
+
+The program watches `config.json`. Saving a valid change applies it without
+a restart, including speakers, cutover time, monitors, background, and
+rendering settings. Invalid JSON or invalid values are logged and the last
+valid configuration stays active.
+
+### Daily rotation
+
+The wallpaper calculates a logical date from the local clock:
+
+- At or after `change_time`, the logical date is today.
+- Before `change_time`, the logical date is yesterday.
+
+That logical date selects both the quote and (when `background` is a
+directory) the background image. With `"change_time": "09:00"`, the quote is
+stable under the same logical date and changes at 09:00. The service checks
+the clock at most every 30 seconds, so it also catches up promptly after
+suspend/resume, and it does not need a separate systemd timer.
+
+If a configured background is missing or unreadable, the program logs a
+warning and uses the built-in backdrop. If a configured monitor is not
+connected, it logs a warning and keeps running so hotplug can add it later.
+
+## Notification CLI
+
+The Python script prints or notifies today's quote. The wallpaper and
+notifier choose the same quote for the same logical date.
 
 ```sh
 ./disco-parrot quote                   # print today's quote
@@ -22,9 +206,10 @@ row.
 The notification is sent with `notify-send`, using the speaker as the title
 and the quote as the body.
 
-## Speaker whitelist
+### Speaker whitelist
 
-Edit `config.json` next to the script to restrict quotes to specific speakers:
+Edit `speakers` in `config.json` to restrict quotes for both the wallpaper and
+the notification CLI:
 
 ```json
 {
@@ -32,16 +217,16 @@ Edit `config.json` next to the script to restrict quotes to specific speakers:
 }
 ```
 
-- An empty list (or a missing `config.json`) allows all speakers.
+- An empty list allows all speakers.
 - Matching is case-insensitive and ignores extra whitespace.
 - Run `./disco-parrot speakers` to list every speaker and its quote count;
   selected speakers are marked with `*`.
 - Pass `--config FILE` to `quote`, `notify`, or `speakers` to use a different
-  config file.
+  config file. The rest of the JSON file is ignored by the Python CLI.
 - Unknown speaker names produce a warning. If the whitelist matches no quotes
   at all, the script exits with an error.
 
-## Daily notification (systemd user timer)
+### Daily notification (systemd user timer)
 
 The units in `systemd/` run `disco-parrot notify` every day at 09:00 local
 time. They assume this repository lives at `~/Documents/GitHub/disco-parrot`;
@@ -68,31 +253,34 @@ To rotate hourly instead of daily, add `--hourly` to `ExecStart` in
 
 ## How the quote is chosen
 
-1. The current date (`YYYY-MM-DD`, or `YYYY-MM-DD-HH` with `--hourly`) is
-   hashed with SHA-256.
-2. The hash selects an index in the eligible quotes (the curated ids in
-   `quote_ids.txt`, loaded directly from `sources/elysia/db/DiscoElysium.db`
-   and filtered by the speaker whitelist in `config.json` if one is set).
-3. If that index matches the previous period's index, the next quote is used
-   so the same quote never appears twice in a row.
+1. The period key is the logical date (`YYYY-MM-DD`, or `YYYY-MM-DD-HH` with
+   `--hourly`) and is hashed with SHA-256.
+2. The eligible quotes are split into two halves. Even period ordinals choose
+   from the first half and odd period ordinals choose from the second half,
+   using the hash to pick an index inside that half. Adjacent periods
+   therefore choose from disjoint sets and can never repeat the same quote,
+   even when the eligible list is small.
+3. No state file, network access, or scheduled job is needed for the rotation
+   itself.
 
-No state file, network access, or scheduled job is needed for the rotation
-itself — only the timer that sends the notification.
+Only the timer/process that applies the quote needs to be scheduled: the
+systemd timer for notifications, or the always-running Qt wallpaper service
+for the wallpaper.
 
 ## Quote data
 
 `quote_ids.txt` lists 297 curated `conversation:dialogue` references from the
 Disco Elysium dialogue database in
 [arda-y/elysia](https://github.com/arda-y/elysia), selected for personal,
-non-commercial use (Disco Elysium © ZA/UM). The script reads each row's speaker
-and text directly from `sources/elysia/db/DiscoElysium.db`; no quote text is
-copied into this repository. Wrapping quotes, markdown emphasis, and inline
-stage directions are cleaned up at read time.
+non-commercial use (Disco Elysium © ZA/UM). Both programs read each row's
+speaker and text directly from `sources/elysia/db/DiscoElysium.db`; no quote
+text is copied into this repository. Wrapping quotes, markdown emphasis, and
+inline stage directions are cleaned up at read time.
 
 Add, remove, or reorder quote ids in `quote_ids.txt` (one `conversation:dialogue`
-id per line; lines starting with `#` are comments), then run
-`./disco-parrot quote` to preview. To add an id without copying text, use the
-helper below.
+id per line; lines starting with `#` are comments), then restart the wallpaper
+or run `./disco-parrot quote` to preview. To add an id without copying text,
+use the helper below.
 
 ## Source data (git submodules)
 
@@ -108,8 +296,8 @@ After cloning, initialize it with:
 git submodule update --init --recursive
 ```
 
-The notification script reads `sources/elysia/db/DiscoElysium.db` directly at
-runtime. `tools/quotes_from_sources.py` reads the same checkout to maintain
+Both programs read `sources/elysia/db/DiscoElysium.db` directly at runtime.
+`tools/quotes_from_sources.py` reads the same checkout to maintain
 `quote_ids.txt`:
 
 ```sh
@@ -124,17 +312,37 @@ python3 tools/quotes_from_sources.py verify
 ```
 
 `verify` exits non-zero if an id is missing or resolves to empty or duplicate
-quote text. To use a different database or id list, pass `--db FILE` or
-`--ids FILE` to `quote`, `notify`, or `speakers`.
+quote text. To use a different database or id list with the Python CLI, pass
+`--db FILE` or `--ids FILE` to `quote`, `notify`, or `speakers`.
 
 ## Requirements
 
-- Python 3 (standard library only; `sqlite3` is used to read the Elysia database)
-- `notify-send` (package `libnotify` on Arch)
-- A running notification daemon (you already use `wayle notify`)
+For the Qt wallpaper:
+
+- Qt 6 (`qt6-base`) and LayerShellQt 6 (`layer-shell-qt`)
+- `qmake6` and `make` to build
+- A running Wayland session with layer-shell support
+
+For the notification CLI:
+
+- Python 3 (standard library only; `sqlite3` is used to read the Elysia
+  database)
+- `notify-send` (package `libnotify` on Arch) for `disco-parrot notify`
+- A running notification daemon (for example `wayle notify`)
 
 ## Tests
 
+Python:
+
 ```sh
 python3 -m unittest discover -s tests -v
+```
+
+Qt wallpaper (run offscreen, no Wayland session needed):
+
+```sh
+mkdir -p wallpaper/build-tests
+qmake6 -o wallpaper/build-tests/Makefile wallpaper/tests/wallpaper_tests.pro
+make -C wallpaper/build-tests -j"$(nproc)"
+QT_QPA_PLATFORM=offscreen ./wallpaper/build-tests/tst_wallpaper
 ```
