@@ -22,6 +22,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 ELYSIA_DB = BASE_DIR / "sources" / "elysia" / "db" / "DiscoElysium.db"
 CONFIG_FILE = BASE_DIR / "config.json"
+DEFAULT_CONFIG_FILE = BASE_DIR / "config.default.json"
 APP_NAME = "Disco Elysium"
 SUBMODULE_HINT = "run: git submodule update --init --recursive"
 
@@ -139,14 +140,17 @@ def load_quotes(db_path: Path = ELYSIA_DB) -> list[dict[str, str]]:
 
 def load_config(path: Path, missing_ok: bool = True) -> dict[str, object]:
     if not path.exists():
-        if missing_ok:
+        if missing_ok and DEFAULT_CONFIG_FILE.exists():
+            path = DEFAULT_CONFIG_FILE
+        elif missing_ok:
             return {
                 "speakers": [],
                 "quote_ids": [],
                 "change_time_seconds": 0,
                 "interval_minutes": 0,
             }
-        raise FileNotFoundError(f"{path}: config file not found")
+        else:
+            raise FileNotFoundError(f"{path}: config file not found")
     with path.open(encoding="utf-8") as handle:
         config = json.load(handle)
     if not isinstance(config, dict):
@@ -352,7 +356,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--config",
         metavar="FILE",
         type=Path,
-        help="Quote/speaker filter config to read (default: config.json next to this script)",
+        help=(
+            "Quote/speaker filter config to read "
+            "(default: config.json, falling back to config.default.json)"
+        ),
     )
 
     selection = argparse.ArgumentParser(add_help=False, parents=[common])

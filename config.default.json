@@ -4,7 +4,7 @@
   "wallpaper": {
     "change_time": "00:00",
     "interval_minutes": 0,
-    "background": "~/Documents/GitHub/dotfiles/wallpapers",
+    "background": "",
     "monitors": [],
     "overlay_opacity": 0.62,
     "font": "Noto Serif",

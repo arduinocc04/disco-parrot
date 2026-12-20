@@ -251,6 +251,17 @@ class DiscoParrotTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.mod.load_config(config_path)
 
+    def test_missing_default_config_falls_back_to_tracked_template(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "config.json"
+            loaded = self.mod.load_config(missing, missing_ok=True)
+            template = self.mod.load_config(
+                self.mod.DEFAULT_CONFIG_FILE, missing_ok=False
+            )
+            self.assertEqual(loaded, template)
+            with self.assertRaises(FileNotFoundError):
+                self.mod.load_config(missing, missing_ok=False)
+
     def test_schedule_aware_quote_selection(self):
         quotes = self.quotes[:5]
         before = dt.datetime(2026, 12, 21, 10, 7, 30, tzinfo=dt.timezone.utc)

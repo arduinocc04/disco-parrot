@@ -3,3 +3,4 @@ __pycache__/
 wallpaper/build/
 wallpaper/build-tests/
 wallpaper/.qmake.stash
+config.json

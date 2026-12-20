@@ -17,6 +17,7 @@
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
@@ -48,6 +49,29 @@ void writeTopLevelUsage(FILE *stream)
                           "  tui       Open the terminal configuration editor\n"
                           "  preview   Render one wallpaper image and exit\n\n"
                           "Run 'disco-parrot-wallpaper <command> --help' for command options.\n");
+}
+
+bool ensureDefaultConfig(const QString &configPath,
+                         const QString &defaultConfig,
+                         const QDir &sourceDir,
+                         QString *error)
+{
+    const QString defaultPath = QDir::cleanPath(QFileInfo(defaultConfig).absoluteFilePath());
+    if (QFileInfo::exists(configPath) || QDir::cleanPath(configPath) != defaultPath) {
+        return true;
+    }
+
+    const QString templatePath = sourceDir.filePath(QStringLiteral("config.default.json"));
+    if (!QFileInfo::exists(templatePath)) {
+        return true;
+    }
+    if (QFile::copy(templatePath, configPath)) {
+        return true;
+    }
+    *error = QStringLiteral("could not create %1 from %2")
+                 .arg(QDir::toNativeSeparators(configPath),
+                      QDir::toNativeSeparators(templatePath));
+    return false;
 }
 
 void addPathOptions(QCommandLineParser &parser,
@@ -297,9 +321,13 @@ int runPreviewCommand(int argc, char *argv[])
     const QString dbPath = absoluteOptionPath(parser, QStringLiteral("db"));
     const QString outputPath = absoluteOptionPath(parser, QStringLiteral("output"));
 
+    QString error;
+    if (!ensureDefaultConfig(configPath, defaultConfig, sourceDir, &error)) {
+        disco::logError(error);
+        return 1;
+    }
     disco::AppConfig config;
     QList<disco::Quote> eligibleQuotes;
-    QString error;
     if (!loadPreviewState(configPath, dbPath, &config, &eligibleQuotes, &error)) {
         disco::logError(error);
         return 1;
@@ -337,6 +365,13 @@ int runConfigureCommand(int argc, char *argv[])
 
     disco::AppConfig config;
     QString error;
+    if (!ensureDefaultConfig(configPath, defaultConfig, sourceDir, &error)) {
+        QMessageBox::critical(nullptr,
+                              QStringLiteral("Cannot create default configuration"),
+                              error);
+        disco::logError(error);
+        return 1;
+    }
     if (QFileInfo::exists(configPath)) {
         if (!disco::loadConfigFile(configPath, &config, &error)) {
             QMessageBox::critical(nullptr,
@@ -404,6 +439,10 @@ int runTuiCommand(int argc, char *argv[])
 
     disco::AppConfig config;
     QString error;
+    if (!ensureDefaultConfig(configPath, defaultConfig, sourceDir, &error)) {
+        disco::logError(error);
+        return 1;
+    }
     if (QFileInfo::exists(configPath) && !disco::loadConfigFile(configPath, &config, &error)) {
         disco::logError(error);
         return 1;
@@ -460,13 +499,17 @@ int runDaemonCommand(int argc, char *argv[])
     const QString configPath = absoluteOptionPath(parser, QStringLiteral("config"));
     const QString dbPath = absoluteOptionPath(parser, QStringLiteral("db"));
 
+    QString error;
+    if (!ensureDefaultConfig(configPath, defaultConfig, sourceDir, &error)) {
+        disco::logError(error);
+        return 1;
+    }
     disco::WallpaperService service({
         configPath,
         dbPath,
         disco::defaultStateFilePath(),
         disco::defaultSocketPath(),
     });
-    QString error;
     if (!service.start(&error)) {
         disco::logError(error);
         return 1;

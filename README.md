@@ -203,10 +203,21 @@ cutover. `--size` defaults to `1920x1080`.
 
 ### Wallpaper configuration
 
-All settings live in `config.json` at the repository root. The shipped config
-points `background` at your existing `~/Documents/GitHub/dotfiles/wallpapers`
-directory; set it to another file, directory, or `""` to use the built-in
-backdrop.
+Settings live in `config.json` at the repository root, which is listed in
+`.gitignore` so personal paths and choices are never committed. The portable
+defaults are tracked in `config.default.json` with an empty `background`
+(built-in backdrop).
+
+If `config.json` does not exist, the Qt commands create it by copying
+`config.default.json` on first run, while the Python CLI falls back to reading
+`config.default.json` directly. You can also create it manually:
+
+```sh
+cp config.default.json config.json
+```
+
+Set `background` to an image file, a directory, or `""` for the built-in
+backdrop; `~` and paths relative to `config.json` are supported.
 
 ```json
 {
