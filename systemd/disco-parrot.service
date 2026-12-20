@@ -1,0 +1,6 @@
+[Unit]
+Description=Show today's Disco Elysium quote as a notification
+
+[Service]
+Type=oneshot
+ExecStart=%h/Documents/GitHub/disco-parrot/disco-parrot notify
