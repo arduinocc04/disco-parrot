@@ -1,5 +1,6 @@
 #include "appconfig.h"
 #include "background.h"
+#include "displayinfo.h"
 #include "guiconfigurator.h"
 #include "ipc.h"
 #include "quotes.h"
@@ -147,6 +148,8 @@ private slots:
     void configRejectsInvalidValues();
     void configReportsMissingFile();
     void configSerializationRoundTripsThroughFile();
+    void monitorDisplayLabelUsesPhysicalModeAndRefresh();
+    void waylandMonitorModeQueryReturnsValidModesWhenAvailable();
 
     void changeTimeParsesAndFormats();
     void logicalDateHonorsCutoverTime();
@@ -326,6 +329,40 @@ void WallpaperTest::configSerializationRoundTripsThroughFile()
     QCOMPARE(loaded.wallpaper.quoteColor, config.wallpaper.quoteColor);
     QCOMPARE(loaded.wallpaper.speakerColor, config.wallpaper.speakerColor);
     QCOMPARE(loaded.wallpaper.alignment, config.wallpaper.alignment);
+}
+
+void WallpaperTest::monitorDisplayLabelUsesPhysicalModeAndRefresh()
+{
+    QCOMPARE(disco::monitorDisplayLabel(QStringLiteral("eDP-1"),
+                                       QSize(1920, 1080),
+                                       120.0),
+             QStringLiteral("eDP-1 — 1920×1080 @ 120 Hz"));
+    QCOMPARE(disco::monitorDisplayLabel(QStringLiteral("DP-1"),
+                                       QSize(2560, 1440),
+                                       59.94),
+             QStringLiteral("DP-1 — 2560×1440 @ 59.94 Hz"));
+    QCOMPARE(disco::monitorDisplayLabel(QStringLiteral("HDMI-A-1"),
+                                       QSize(1920, 1080),
+                                       0.0),
+             QStringLiteral("HDMI-A-1 — 1920×1080"));
+    QCOMPARE(disco::monitorDisplayLabel(QString(),
+                                       QSize(1280, 800),
+                                       60.0),
+             QStringLiteral("Unnamed output — 1280×800 @ 60 Hz"));
+}
+
+void WallpaperTest::waylandMonitorModeQueryReturnsValidModesWhenAvailable()
+{
+    const QHash<QString, disco::MonitorModeInfo> modes = disco::queryWaylandMonitorModes();
+    if (modes.isEmpty()) {
+        QSKIP("no accessible Wayland display");
+    }
+    for (auto iterator = modes.cbegin(); iterator != modes.cend(); ++iterator) {
+        QVERIFY(!iterator.key().isEmpty());
+        QVERIFY(iterator->pixelSize.width() > 0);
+        QVERIFY(iterator->pixelSize.height() > 0);
+        QVERIFY(iterator->refreshRate >= 0.0);
+    }
 }
 
 void WallpaperTest::changeTimeParsesAndFormats()

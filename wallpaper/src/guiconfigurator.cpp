@@ -1,6 +1,7 @@
 #include "guiconfigurator.h"
 
 #include "background.h"
+#include "displayinfo.h"
 #include "renderer.h"
 #include "schedule.h"
 
@@ -206,15 +207,54 @@ ConfigDialog::ConfigDialog(const AppConfig &initialConfig,
         }
     }
     QSet<QString> availableMonitorKeys;
+    const QHash<QString, MonitorModeInfo> waylandModes = queryWaylandMonitorModes();
     for (QScreen *screen : QGuiApplication::screens()) {
         const QString name = screen->name();
         const QString key = monitorKey(name);
         availableMonitorKeys.insert(key);
-        const QSize size = screen->geometry().size();
+
+        const QSize logicalSize = screen->size();
+        QSize physicalSize = logicalSize;
+        qreal refreshRate = screen->refreshRate();
+        const auto mode = waylandModes.constFind(name);
+        if (mode != waylandModes.constEnd()) {
+            physicalSize = mode->pixelSize;
+            if (mode->refreshRate > 0.0) {
+                refreshRate = mode->refreshRate;
+            }
+        } else if (QGuiApplication::platformName() != QStringLiteral("wayland")) {
+            const qreal ratio = screen->devicePixelRatio();
+            if (ratio > 0.0) {
+                physicalSize = QSize(qRound(logicalSize.width() * ratio),
+                                     qRound(logicalSize.height() * ratio));
+            }
+        }
+
         auto *item = new QListWidgetItem(
-            QStringLiteral("%1 — %2×%3").arg(name).arg(size.width()).arg(size.height()),
+            monitorDisplayLabel(name, physicalSize, refreshRate),
             m_monitorList);
         item->setData(Qt::UserRole, name);
+        const QString displayName =
+            name.trimmed().isEmpty() ? QStringLiteral("Unnamed output") : name;
+        QString tooltip =
+            QStringLiteral("Output: %1\nPhysical mode: %2×%3")
+                .arg(displayName)
+                .arg(physicalSize.width())
+                .arg(physicalSize.height());
+        if (std::isfinite(refreshRate) && refreshRate > 0.0) {
+            tooltip += QStringLiteral(" @ %1 Hz").arg(refreshRate, 0, 'f', 2);
+        }
+        if (logicalSize.width() > 0 && physicalSize.width() > 0) {
+            tooltip += QStringLiteral("\nLogical size: %1×%2\nEffective scale: %3×")
+                           .arg(logicalSize.width())
+                           .arg(logicalSize.height())
+                           .arg(static_cast<qreal>(physicalSize.width())
+                                    / logicalSize.width(),
+                                0,
+                                'f',
+                                2);
+        }
+        item->setToolTip(tooltip);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(selectedMonitorKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
     }
