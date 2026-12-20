@@ -21,6 +21,7 @@ HEADERS += \
     $$PWD/src/schedule.h \
     $$PWD/src/service.h \
     $$PWD/src/state.h \
+    $$PWD/src/tuiconfigurator.h \
     $$PWD/src/wallpaperwindow.h
 
 SOURCES += \
@@ -35,4 +36,5 @@ SOURCES += \
     $$PWD/src/schedule.cpp \
     $$PWD/src/service.cpp \
     $$PWD/src/state.cpp \
+    $$PWD/src/tuiconfigurator.cpp \
     $$PWD/src/wallpaperwindow.cpp

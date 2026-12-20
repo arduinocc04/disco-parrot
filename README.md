@@ -60,6 +60,7 @@ Commands:
   daemon    Start the native Wayland wallpaper daemon
   next      Advance the running daemon to the next quote
   configure Open the Qt GUI configuration editor
+  tui       Open the terminal configuration editor
   preview   Render one wallpaper image and exit
 ```
 
@@ -138,6 +139,39 @@ daemon notices the saved `config.json` and applies it without a restart.
 Saving is blocked if the selected speakers leave no eligible quotes. Use
 `--config FILE`, `--ids FILE`, or `--db FILE` to edit or preview against
 different files.
+
+### Configure in the terminal (TUI)
+
+Open the full-screen terminal configurator:
+
+```sh
+./wallpaper/build/disco-parrot-wallpaper tui
+```
+
+The TUI edits the same `config.json` and uses the same validation and atomic
+save behavior as the GUI. It provides four tabs:
+
+- **General** — background path, local change time, and comma-separated
+  monitor names
+- **Appearance** — overlay, quote and speaker fonts and sizes, colors, and
+  alignment
+- **Speakers** — searchable checklist with quote counts, select-all, and
+  clear-all actions
+- **Preview** — a scrollable summary of the selected logical date, quote,
+  background choice, eligible quote count, and current appearance settings
+
+Use `Tab`, `Shift-Tab`, or `1`–`4` to switch tabs. `↑`/`↓` moves the
+selection, `Enter` edits or activates, `Space` toggles speaker checkboxes,
+`←`/`→` adjusts appearance values, and `s` or `Ctrl-S` saves. Pressing `q`
+while there are unsaved changes asks for confirmation before discarding them;
+`Esc` cancels an edit or a pending quit. For speaker filtering, press `/` and
+type a name; `a` selects all speakers and `c` clears the selection (an empty
+selection allows every speaker).
+
+The TUI requires an interactive terminal and exits with an error when stdin
+or stdout is redirected. Like the GUI, it can be opened while the daemon is
+running or stopped, and a running daemon reloads the saved file automatically.
+Use `--config FILE`, `--ids FILE`, or `--db FILE` to target different files.
 
 ### Preview one wallpaper
 
