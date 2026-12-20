@@ -2,17 +2,25 @@
 
 #include <QDate>
 #include <QList>
-#include <QPair>
 #include <QString>
 #include <QStringList>
 
-namespace disco {
+#include <utility>
 
-using DialogueId = QPair<int, int>;
+namespace disco {
 
 struct Quote {
     QString speaker;
     QString text;
+    QString sourceId;
+
+    Quote() = default;
+    Quote(QString speakerValue, QString textValue, QString sourceIdValue = {})
+        : speaker(std::move(speakerValue))
+        , text(std::move(textValue))
+        , sourceId(std::move(sourceIdValue))
+    {
+    }
 };
 
 inline bool operator==(const Quote &left, const Quote &right)
@@ -26,17 +34,17 @@ inline bool operator!=(const Quote &left, const Quote &right)
 }
 
 QString extractQuoteText(const QString &raw);
-bool loadQuoteIds(const QString &path, QList<DialogueId> *ids, QString *error);
-bool loadQuotes(const QString &dbPath,
-                const QString &idsPath,
-                QList<Quote> *quotes,
-                QString *error);
+bool loadQuotes(const QString &dbPath, QList<Quote> *quotes, QString *error);
 QList<Quote> filterQuotes(const QList<Quote> &quotes,
                           const QStringList &allowedSpeakers,
-                          QStringList *unmatched);
+                          const QStringList &allowedQuoteIds,
+                          QStringList *unmatchedSpeakers = nullptr,
+                          QStringList *unmatchedQuoteIds = nullptr);
 Quote pickQuote(const QList<Quote> &quotes, const QDate &date);
+Quote pickQuote(const QList<Quote> &quotes, const QString &periodKey, qint64 ordinal);
 int nextQuoteIndex(const QList<Quote> &quotes, const Quote &currentQuote);
 QString formatQuote(const Quote &quote);
 QString speakerKey(const QString &name);
+QString quoteIdKey(const QString &id);
 
 } // namespace disco

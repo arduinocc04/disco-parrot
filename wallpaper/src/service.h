@@ -24,7 +24,6 @@ class WallpaperService final : public QObject {
 public:
     struct Paths {
         QString configPath;
-        QString quoteIdsPath;
         QString databasePath;
         QString statePath;
         QString socketPath;
@@ -52,7 +51,7 @@ private:
     QuoteOverride m_quoteOverride;
     Quote m_quote;
     QImage m_background;
-    QDate m_periodDate;
+    QString m_periodKey;
     bool m_haveRendered = false;
     bool m_windowRebuildPending = false;
 

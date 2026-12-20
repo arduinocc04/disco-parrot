@@ -5,6 +5,8 @@
 #include "renderer.h"
 #include "schedule.h"
 
+#include <QAbstractItemView>
+#include <QAbstractListModel>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDateTime>
@@ -21,6 +23,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListView>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPixmap>
@@ -29,6 +32,7 @@
 #include <QSet>
 #include <QSlider>
 #include <QSpinBox>
+#include <QSortFilterProxyModel>
 #include <QTabWidget>
 #include <QTimeEdit>
 #include <QTimer>
@@ -67,6 +71,156 @@ QString monitorKey(const QString &name)
     return name.simplified().toCaseFolded();
 }
 
+class QuoteListModel final : public QAbstractListModel {
+public:
+    QuoteListModel(QList<Quote> *quotes,
+                   const QStringList &selectedIds,
+                   QObject *parent = nullptr)
+        : QAbstractListModel(parent)
+        , m_quotes(quotes)
+    {
+        for (const QString &id : selectedIds) {
+            const QString key = quoteIdKey(id);
+            if (!key.isEmpty()) {
+                m_selected.insert(key);
+            }
+        }
+    }
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override
+    {
+        return parent.isValid() || !m_quotes ? 0 : static_cast<int>(m_quotes->size());
+    }
+
+    QVariant data(const QModelIndex &index, int role) const override
+    {
+        if (!index.isValid() || !m_quotes || index.row() < 0
+            || index.row() >= m_quotes->size()) {
+            return {};
+        }
+        const Quote &quote = m_quotes->at(index.row());
+        switch (role) {
+        case Qt::DisplayRole:
+            return QStringLiteral("#%1 — %2 — %3")
+                .arg(quote.sourceId, quote.speaker, quote.text.simplified());
+        case Qt::CheckStateRole:
+            return m_selected.contains(quote.sourceId) ? Qt::Checked : Qt::Unchecked;
+        case Qt::ToolTipRole:
+            return QStringLiteral("Dialogue ID: %1\nSpeaker: %2\n\n%3")
+                .arg(quote.sourceId, quote.speaker, quote.text);
+        default:
+            return {};
+        }
+    }
+
+    Qt::ItemFlags flags(const QModelIndex &index) const override
+    {
+        if (!index.isValid()) {
+            return Qt::NoItemFlags;
+        }
+        return Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable;
+    }
+
+    bool setData(const QModelIndex &index, const QVariant &value, int role) override
+    {
+        if (role != Qt::CheckStateRole || !index.isValid()) {
+            return false;
+        }
+        return setRowSelected(index.row(),
+                              static_cast<Qt::CheckState>(value.toInt()) == Qt::Checked);
+    }
+
+    bool setRowSelected(int row, bool selected)
+    {
+        if (!m_quotes || row < 0 || row >= m_quotes->size()) {
+            return false;
+        }
+        const QString &id = m_quotes->at(row).sourceId;
+        if (id.isEmpty()) {
+            return false;
+        }
+        const bool wasSelected = m_selected.contains(id);
+        if (selected) {
+            m_selected.insert(id);
+        } else {
+            m_selected.remove(id);
+        }
+        if (wasSelected != selected) {
+            const QModelIndex changed = index(row);
+            emit dataChanged(changed, changed, {Qt::CheckStateRole});
+        }
+        return true;
+    }
+
+    void setRowsSelected(const QList<int> &rows, bool selected)
+    {
+        if (!m_quotes || rows.isEmpty()) {
+            return;
+        }
+        QList<int> changed;
+        changed.reserve(rows.size());
+        for (int row : rows) {
+            if (row < 0 || row >= m_quotes->size()) {
+                continue;
+            }
+            const QString &id = m_quotes->at(row).sourceId;
+            if (id.isEmpty()) {
+                continue;
+            }
+            const bool wasSelected = m_selected.contains(id);
+            if (selected) {
+                m_selected.insert(id);
+            } else {
+                m_selected.remove(id);
+            }
+            if (wasSelected != selected) {
+                changed.append(row);
+            }
+        }
+        if (!changed.isEmpty()) {
+            std::sort(changed.begin(), changed.end());
+            emit dataChanged(index(changed.first()),
+                             index(changed.last()),
+                             {Qt::CheckStateRole});
+        }
+    }
+
+    void clearAll()
+    {
+        if (!m_quotes || m_selected.isEmpty()) {
+            return;
+        }
+        m_selected.clear();
+        if (!m_quotes->isEmpty()) {
+            emit dataChanged(index(0), index(static_cast<int>(m_quotes->size()) - 1),
+                             {Qt::CheckStateRole});
+        }
+    }
+
+    QStringList selectedIds() const
+    {
+        QStringList result;
+        if (!m_quotes) {
+            return result;
+        }
+        for (const Quote &quote : *m_quotes) {
+            if (!quote.sourceId.isEmpty() && m_selected.contains(quote.sourceId)) {
+                result.append(quote.sourceId);
+            }
+        }
+        return result;
+    }
+
+    int selectedCount() const
+    {
+        return static_cast<int>(m_selected.size());
+    }
+
+private:
+    QList<Quote> *m_quotes = nullptr;
+    QSet<QString> m_selected;
+};
+
 } // namespace
 
 ConfigDialog::ConfigDialog(const AppConfig &initialConfig,
@@ -90,20 +244,50 @@ ConfigDialog::ConfigDialog(const AppConfig &initialConfig,
     m_quoteColor = initialConfig.wallpaper.quoteColor;
     m_speakerColor = initialConfig.wallpaper.speakerColor;
 
+    QSet<QString> knownQuoteIds;
+    for (const Quote &quote : m_allQuotes) {
+        if (!quote.sourceId.isEmpty()) {
+            knownQuoteIds.insert(quoteIdKey(quote.sourceId));
+        }
+    }
+    QSet<QString> unknownQuoteIds;
+    for (const QString &id : initialConfig.quoteIds) {
+        const QString key = quoteIdKey(id);
+        if (!key.isEmpty() && !knownQuoteIds.contains(key) && !unknownQuoteIds.contains(key)) {
+            m_unknownQuoteIds.append(id);
+            unknownQuoteIds.insert(key);
+        }
+    }
+    m_quoteModel = new QuoteListModel(&m_allQuotes, initialConfig.quoteIds, this);
+    m_quoteProxy = new QSortFilterProxyModel(this);
+    m_quoteProxy->setSourceModel(m_quoteModel);
+    m_quoteProxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
+    m_quoteProxy->setFilterKeyColumn(0);
+
     auto *contentLayout = new QHBoxLayout;
     auto *tabs = new QTabWidget(this);
     tabs->addTab(createGeneralTab(), QStringLiteral("General"));
     tabs->addTab(createAppearanceTab(), QStringLiteral("Appearance"));
     tabs->addTab(createSpeakersTab(), QStringLiteral("Speakers"));
+    tabs->addTab(createQuotesTab(), QStringLiteral("Quotes"));
     tabs->setMinimumWidth(440);
     contentLayout->addWidget(tabs, 1);
 
     auto *previewLayout = new QVBoxLayout;
+    auto *previewHeaderRow = new QHBoxLayout;
     auto *previewHeading = new QLabel(QStringLiteral("Live preview"), this);
     QFont headingFont = previewHeading->font();
     headingFont.setBold(true);
     previewHeading->setFont(headingFont);
-    previewLayout->addWidget(previewHeading);
+    previewHeaderRow->addWidget(previewHeading);
+    previewHeaderRow->addStretch(1);
+    m_nextQuoteButton = new QPushButton(QStringLiteral("Next quote"), this);
+    m_nextQuoteButton->setObjectName(QStringLiteral("nextQuoteButton"));
+    m_nextQuoteButton->setEnabled(false);
+    m_nextQuoteButton->setToolTip(
+        QStringLiteral("Preview the next eligible dialogue without changing the saved selection."));
+    previewHeaderRow->addWidget(m_nextQuoteButton);
+    previewLayout->addLayout(previewHeaderRow);
 
     m_previewLabel = new QLabel(QStringLiteral("Rendering preview…"), this);
     m_previewLabel->setAlignment(Qt::AlignCenter);
@@ -118,6 +302,7 @@ ConfigDialog::ConfigDialog(const AppConfig &initialConfig,
 
     m_previewMessage = new QLabel(
         QStringLiteral("The preview uses the current date and the settings in this window."), this);
+    m_previewMessage->setObjectName(QStringLiteral("previewMessage"));
     m_previewMessage->setWordWrap(true);
     m_previewMessage->setStyleSheet(QStringLiteral("color: #8f989f;"));
     previewLayout->addWidget(m_previewMessage);
@@ -137,6 +322,13 @@ ConfigDialog::ConfigDialog(const AppConfig &initialConfig,
     m_backgroundEdit->setText(initialConfig.wallpaper.background);
     m_changeTimeEdit->setTime(
         QTime::fromMSecsSinceStartOfDay(initialConfig.wallpaper.changeTimeSeconds * 1000));
+    setIntervalControls(initialConfig.wallpaper.intervalMinutes);
+    m_scheduleModeCombo->setCurrentIndex(
+        std::max(0,
+                 m_scheduleModeCombo->findData(initialConfig.wallpaper.intervalMinutes > 0
+                                                   ? QStringLiteral("interval")
+                                                   : QStringLiteral("daily"))));
+    updateScheduleControls();
     m_overlaySlider->setValue(
         std::clamp(static_cast<int>(std::lround(initialConfig.wallpaper.overlayOpacity * 100.0)),
                    0,
@@ -273,6 +465,7 @@ ConfigDialog::ConfigDialog(const AppConfig &initialConfig,
     }
 
     connectSignals();
+    updateQuoteCount();
     schedulePreview();
 }
 
@@ -330,13 +523,43 @@ QWidget *ConfigDialog::createGeneralTab()
 
     auto *scheduleGroup = new QGroupBox(QStringLiteral("Schedule"), tab);
     auto *scheduleLayout = new QFormLayout(scheduleGroup);
+    m_scheduleModeCombo = new QComboBox(scheduleGroup);
+    m_scheduleModeCombo->setObjectName(QStringLiteral("scheduleModeCombo"));
+    m_scheduleModeCombo->addItem(QStringLiteral("Daily at a specific time"),
+                                 QStringLiteral("daily"));
+    m_scheduleModeCombo->addItem(QStringLiteral("Fixed interval"),
+                                 QStringLiteral("interval"));
+    scheduleLayout->addRow(QStringLiteral("Schedule mode:"), m_scheduleModeCombo);
+
     m_changeTimeEdit = new QTimeEdit(scheduleGroup);
     m_changeTimeEdit->setDisplayFormat(QStringLiteral("HH:mm"));
     m_changeTimeEdit->setToolTip(
         QStringLiteral("Local time when the daily quote and background change."));
     scheduleLayout->addRow(QStringLiteral("Change quote at:"), m_changeTimeEdit);
+
+    auto *intervalRow = new QWidget(scheduleGroup);
+    auto *intervalLayout = new QHBoxLayout(intervalRow);
+    intervalLayout->setContentsMargins(0, 0, 0, 0);
+    m_intervalValueSpin = new QSpinBox(intervalRow);
+    m_intervalValueSpin->setObjectName(QStringLiteral("intervalValueSpin"));
+    m_intervalValueSpin->setMinimum(1);
+    m_intervalValueSpin->setMaximum(kMaximumIntervalMinutes);
+    intervalLayout->addWidget(m_intervalValueSpin, 1);
+    m_intervalUnitCombo = new QComboBox(intervalRow);
+    m_intervalUnitCombo->setObjectName(QStringLiteral("intervalUnitCombo"));
+    m_intervalUnitCombo->addItem(QStringLiteral("minutes"), 1);
+    m_intervalUnitCombo->addItem(QStringLiteral("hours"), 60);
+    m_intervalUnitCombo->addItem(QStringLiteral("days"), 1440);
+    intervalLayout->addWidget(m_intervalUnitCombo);
+    scheduleLayout->addRow(QStringLiteral("Repeat every:"), intervalRow);
+
+    m_scheduleSummaryLabel = new QLabel(scheduleGroup);
+    m_scheduleSummaryLabel->setWordWrap(true);
+    scheduleLayout->addRow(QStringLiteral("Summary:"), m_scheduleSummaryLabel);
     auto *scheduleHint = new QLabel(
-        QStringLiteral("Local time. Before this time the previous logical day is shown."),
+        QStringLiteral("Daily mode uses a local cutover time. Fixed intervals are aligned to "
+                       "Unix epoch boundaries, so 1 hour changes at the top of each hour and "
+                       "5 minutes changes on each 5-minute boundary."),
         scheduleGroup);
     scheduleHint->setWordWrap(true);
     scheduleLayout->addRow(scheduleHint);
@@ -449,15 +672,90 @@ QWidget *ConfigDialog::createSpeakersTab()
     return tab;
 }
 
+QWidget *ConfigDialog::createQuotesTab()
+{
+    auto *tab = new QWidget(this);
+    auto *layout = new QVBoxLayout(tab);
+
+    auto *hint = new QLabel(
+        QStringLiteral("Check specific dialogues to use as the quote pool. Leave all unchecked "
+                       "to use every eligible dialogue from the SQLite database. Search by "
+                       "text, speaker, or conversation:dialogue ID."),
+        tab);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+
+    m_quoteSearch = new QLineEdit(tab);
+    m_quoteSearch->setObjectName(QStringLiteral("quoteSearch"));
+    m_quoteSearch->setPlaceholderText(QStringLiteral("Search all dialogues…"));
+    m_quoteSearch->setClearButtonEnabled(true);
+    layout->addWidget(m_quoteSearch);
+
+    auto *selectionRow = new QHBoxLayout;
+    auto *selectVisibleButton = new QPushButton(QStringLiteral("Select visible"), tab);
+    selectVisibleButton->setObjectName(QStringLiteral("selectVisibleQuotes"));
+    auto *clearVisibleButton = new QPushButton(QStringLiteral("Clear visible"), tab);
+    clearVisibleButton->setObjectName(QStringLiteral("clearVisibleQuotes"));
+    auto *clearAllButton = new QPushButton(QStringLiteral("Clear all"), tab);
+    clearAllButton->setObjectName(QStringLiteral("clearAllQuotes"));
+    selectionRow->addWidget(selectVisibleButton);
+    selectionRow->addWidget(clearVisibleButton);
+    selectionRow->addWidget(clearAllButton);
+    selectionRow->addStretch(1);
+    layout->addLayout(selectionRow);
+
+    m_quoteCountLabel = new QLabel(tab);
+    m_quoteCountLabel->setObjectName(QStringLiteral("quoteCountLabel"));
+    m_quoteCountLabel->setWordWrap(true);
+    layout->addWidget(m_quoteCountLabel);
+
+    m_quoteList = new QListView(tab);
+    m_quoteList->setObjectName(QStringLiteral("quoteList"));
+    m_quoteList->setModel(m_quoteProxy);
+    m_quoteList->setAlternatingRowColors(true);
+    m_quoteList->setUniformItemSizes(true);
+    m_quoteList->setSelectionMode(QAbstractItemView::SingleSelection);
+    layout->addWidget(m_quoteList, 1);
+
+    connect(m_quoteSearch, &QLineEdit::textChanged, this, [this](const QString &filter) {
+        filterQuotesList(filter);
+    });
+    connect(selectVisibleButton, &QPushButton::clicked, this, [this] {
+        selectVisibleQuotes(true);
+    });
+    connect(clearVisibleButton, &QPushButton::clicked, this, [this] {
+        selectVisibleQuotes(false);
+    });
+    connect(clearAllButton, &QPushButton::clicked, this, [this] {
+        clearAllQuotes();
+    });
+    return tab;
+}
+
 void ConfigDialog::connectSignals()
 {
     connect(m_previewTimer, &QTimer::timeout, this, [this] {
         updatePreview();
     });
+    connect(m_nextQuoteButton, &QPushButton::clicked, this, [this] {
+        showNextPreviewQuote();
+    });
     connect(m_backgroundEdit, &QLineEdit::textChanged, this, [this] {
         schedulePreview();
     });
     connect(m_changeTimeEdit, &QTimeEdit::timeChanged, this, [this] {
+        schedulePreview();
+    });
+    connect(m_scheduleModeCombo, &QComboBox::currentIndexChanged, this, [this] {
+        updateScheduleControls();
+        schedulePreview();
+    });
+    connect(m_intervalValueSpin, &QSpinBox::valueChanged, this, [this] {
+        updateScheduleControls();
+        schedulePreview();
+    });
+    connect(m_intervalUnitCombo, &QComboBox::currentIndexChanged, this, [this] {
+        updateScheduleControls();
         schedulePreview();
     });
     connect(m_monitorList, &QListWidget::itemChanged, this, [this] {
@@ -488,6 +786,10 @@ void ConfigDialog::connectSignals()
     connect(m_speakerFilter, &QLineEdit::textChanged, this, [this](const QString &filter) {
         filterSpeakers(filter);
     });
+    connect(m_quoteModel, &QAbstractItemModel::dataChanged, this, [this] {
+        updateQuoteCount();
+        schedulePreview();
+    });
     connect(m_quoteColorButton, &QPushButton::clicked, this, [this] {
         chooseColor(true);
     });
@@ -510,9 +812,11 @@ AppConfig ConfigDialog::config() const
             result.speakers.append(item->data(Qt::UserRole).toString());
         }
     }
+    result.quoteIds = selectedQuoteIds();
 
     WallpaperSettings &wallpaper = result.wallpaper;
     wallpaper.changeTimeSeconds = m_changeTimeEdit->time().msecsSinceStartOfDay() / 1000;
+    wallpaper.intervalMinutes = configuredIntervalMinutes();
     wallpaper.background = m_backgroundEdit->text().trimmed();
     for (int i = 0; i < m_monitorList->count(); ++i) {
         const QListWidgetItem *item = m_monitorList->item(i);
@@ -534,25 +838,67 @@ AppConfig ConfigDialog::config() const
 
 void ConfigDialog::updatePreview()
 {
+    renderPreview(false);
+}
+
+void ConfigDialog::showNextPreviewQuote()
+{
+    renderPreview(true);
+}
+
+void ConfigDialog::renderPreview(bool advance)
+{
     const AppConfig previewConfig = config();
-    QStringList unmatched;
     const QList<Quote> eligibleQuotes =
-        filterQuotes(m_allQuotes, previewConfig.speakers, &unmatched);
+        filterQuotes(m_allQuotes, previewConfig.speakers, previewConfig.quoteIds);
     if (eligibleQuotes.isEmpty()) {
+        m_previewQuoteId.clear();
+        m_nextQuoteButton->setEnabled(false);
         setPreviewPlaceholder(
-            QStringLiteral("No quotes match the selected speakers.\n"
-                           "Choose an available speaker or leave all unchecked to allow every "
-                           "speaker."));
+            QStringLiteral("No dialogues match the selected speakers and quote selection.\n"
+                           "Allow more speakers or clear the quote selection to include "
+                           "eligible dialogues."));
         m_previewMessage->setText(
-            QStringLiteral("The current speaker selection has no matching quotes."));
+            QStringLiteral("The current speaker and quote filters leave no eligible dialogues."));
         return;
     }
 
-    const QDate periodDate =
-        logicalDateFor(QDateTime::currentDateTime(), previewConfig.wallpaper.changeTimeSeconds);
-    const Quote quote = pickQuote(eligibleQuotes, periodDate);
+    const PeriodInfo period = periodFor(QDateTime::currentDateTime(),
+                                        previewConfig.wallpaper.changeTimeSeconds,
+                                        previewConfig.wallpaper.intervalMinutes);
+    const auto previewKey = [](const Quote &candidate) {
+        return candidate.sourceId.isEmpty()
+                   ? candidate.speaker + QChar(0x1f) + candidate.text
+                   : candidate.sourceId;
+    };
+    const Quote scheduledQuote =
+        pickQuote(eligibleQuotes, period.key, period.ordinal);
+    qsizetype scheduledIndex = eligibleQuotes.indexOf(scheduledQuote);
+    if (scheduledIndex < 0) {
+        scheduledIndex = 0;
+    }
+    qsizetype currentIndex = -1;
+    if (!m_previewQuoteId.isEmpty()) {
+        for (qsizetype i = 0; i < eligibleQuotes.size(); ++i) {
+            if (previewKey(eligibleQuotes.at(i)) == m_previewQuoteId) {
+                currentIndex = i;
+                break;
+            }
+        }
+    }
+    qsizetype selectedIndex = currentIndex >= 0 ? currentIndex : scheduledIndex;
+    if (advance) {
+        selectedIndex = (selectedIndex + 1) % eligibleQuotes.size();
+    }
+    const Quote quote = eligibleQuotes.at(selectedIndex);
+    m_previewQuoteId = previewKey(quote);
+    m_nextQuoteButton->setEnabled(eligibleQuotes.size() > 1);
+
     const BackgroundResolution backgroundSelection =
-        resolveBackground(previewConfig.wallpaper.background, m_configDir, periodDate);
+        resolveBackground(previewConfig.wallpaper.background,
+                          m_configDir,
+                          period.key,
+                          period.backgroundOrdinal);
 
     QImage background;
     QString statusMessage;
@@ -589,11 +935,15 @@ void ConfigDialog::updatePreview()
     m_previewIsImage = true;
     m_previewLabel->setText(QString());
     updatePreviewPixmap();
+    QString previewDescription =
+        QStringLiteral("Previewing %1 — quote by %2").arg(
+            period.start.toString(QStringLiteral("yyyy-MM-dd HH:mm")), quote.speaker);
+    if (!quote.sourceId.isEmpty()) {
+        previewDescription += QStringLiteral(" (#%1)").arg(quote.sourceId);
+    }
+    previewDescription += QLatin1Char('.');
     m_previewMessage->setText(
-        statusMessage.isEmpty()
-            ? QStringLiteral("Previewing %1 — quote by %2.")
-                  .arg(periodDate.toString(Qt::ISODate), quote.speaker)
-            : statusMessage);
+        statusMessage.isEmpty() ? previewDescription : statusMessage);
 }
 
 void ConfigDialog::updatePreviewPixmap()
@@ -636,6 +986,62 @@ void ConfigDialog::setSelectedSpeakers(bool checked)
     schedulePreview();
 }
 
+void ConfigDialog::filterQuotesList(const QString &filter)
+{
+    m_quoteProxy->setFilterFixedString(filter.trimmed());
+    updateQuoteCount();
+}
+
+void ConfigDialog::updateQuoteCount()
+{
+    if (!m_quoteModel || !m_quoteProxy || !m_quoteCountLabel) {
+        return;
+    }
+    auto *model = static_cast<QuoteListModel *>(m_quoteModel);
+    const int total = model->rowCount();
+    const int visible = m_quoteProxy->rowCount();
+    const int selected = model->selectedCount();
+    QString text = QStringLiteral("Showing %1 of %2 dialogues — %3 selected.")
+                       .arg(visible)
+                       .arg(total)
+                       .arg(selected);
+    if (!m_unknownQuoteIds.isEmpty()) {
+        text += QStringLiteral(" %1 configured ID(s) were not found in the database and are "
+                               "preserved; use Clear all to remove them.")
+                    .arg(m_unknownQuoteIds.size());
+    } else if (selected == 0) {
+        text += QStringLiteral(" No explicit selection: all eligible dialogues are used.");
+    }
+    m_quoteCountLabel->setText(text);
+}
+
+void ConfigDialog::selectVisibleQuotes(bool selected)
+{
+    auto *model = static_cast<QuoteListModel *>(m_quoteModel);
+    QList<int> sourceRows;
+    sourceRows.reserve(m_quoteProxy->rowCount());
+    for (int row = 0; row < m_quoteProxy->rowCount(); ++row) {
+        sourceRows.append(m_quoteProxy->mapToSource(m_quoteProxy->index(row, 0)).row());
+    }
+    model->setRowsSelected(sourceRows, selected);
+}
+
+void ConfigDialog::clearAllQuotes()
+{
+    static_cast<QuoteListModel *>(m_quoteModel)->clearAll();
+    m_unknownQuoteIds.clear();
+    updateQuoteCount();
+    schedulePreview();
+}
+
+QStringList ConfigDialog::selectedQuoteIds() const
+{
+    QStringList ids =
+        static_cast<const QuoteListModel *>(m_quoteModel)->selectedIds();
+    ids.append(m_unknownQuoteIds);
+    return ids;
+}
+
 void ConfigDialog::chooseColor(bool quoteColor)
 {
     QPushButton *button = quoteColor ? m_quoteColorButton : m_speakerColorButton;
@@ -663,6 +1069,49 @@ void ConfigDialog::setColorButton(QPushButton *button, const QColor &color)
             .arg(normalized.name(QColor::HexRgb), textColor));
 }
 
+void ConfigDialog::setIntervalControls(int intervalMinutes)
+{
+    const int minutes = intervalMinutes > 0 ? intervalMinutes : 60;
+    int unit = 1;
+    if (minutes % 1440 == 0) {
+        unit = 1440;
+    } else if (minutes % 60 == 0) {
+        unit = 60;
+    }
+    m_intervalUnitCombo->setCurrentIndex(
+        std::max(0, m_intervalUnitCombo->findData(unit)));
+    m_intervalValueSpin->setMaximum(std::max(1, kMaximumIntervalMinutes / unit));
+    m_intervalValueSpin->setValue(minutes / unit);
+}
+
+void ConfigDialog::updateScheduleControls()
+{
+    const bool intervalMode =
+        m_scheduleModeCombo->currentData().toString() == QStringLiteral("interval");
+    m_changeTimeEdit->setEnabled(!intervalMode);
+    m_intervalValueSpin->setEnabled(intervalMode);
+    m_intervalUnitCombo->setEnabled(intervalMode);
+
+    const int unit = std::max(1, m_intervalUnitCombo->currentData().toInt());
+    m_intervalValueSpin->setMaximum(std::max(1, kMaximumIntervalMinutes / unit));
+    const int activeInterval = configuredIntervalMinutes();
+    m_scheduleSummaryLabel->setText(
+        QStringLiteral("Active: %1")
+            .arg(scheduleSummary(m_changeTimeEdit->time().msecsSinceStartOfDay() / 1000,
+                                 activeInterval)));
+}
+
+int ConfigDialog::configuredIntervalMinutes() const
+{
+    if (m_scheduleModeCombo->currentData().toString() != QStringLiteral("interval")) {
+        return 0;
+    }
+    const qint64 unit = std::max(1, m_intervalUnitCombo->currentData().toInt());
+    const qint64 minutes = static_cast<qint64>(m_intervalValueSpin->value()) * unit;
+    return static_cast<int>(
+        std::clamp<qint64>(minutes, 1, kMaximumIntervalMinutes));
+}
+
 void ConfigDialog::validateAndAccept()
 {
     QString error;
@@ -676,11 +1125,12 @@ void ConfigDialog::validateAndAccept()
 bool ConfigDialog::validateForSave(QString *error) const
 {
     const AppConfig current = config();
-    const QList<Quote> eligibleQuotes = filterQuotes(m_allQuotes, current.speakers, nullptr);
+    const QList<Quote> eligibleQuotes =
+        filterQuotes(m_allQuotes, current.speakers, current.quoteIds);
     if (eligibleQuotes.isEmpty()) {
         *error = QStringLiteral(
-            "No quotes match the selected speakers. Choose a speaker with available quotes, "
-            "or leave all speakers unchecked to allow every speaker.");
+            "No dialogues match the selected speakers and quote selection. Allow a speaker "
+            "with available dialogues or clear the quote selection.");
         return false;
     }
     return true;

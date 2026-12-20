@@ -32,10 +32,10 @@ QSet<QString> supportedImageSuffixes()
     return suffixes;
 }
 
-quint64 dateHash(const QDate &date)
+quint64 periodHash(const QString &periodKey)
 {
     const QByteArray input = QByteArrayLiteral("disco-parrot-background:")
-                             + date.toString(Qt::ISODate).toUtf8();
+                             + periodKey.toUtf8();
     const QByteArray digest = QCryptographicHash::hash(input, QCryptographicHash::Sha256);
     quint64 value = 0;
     for (int i = 0; i < 8; ++i) {
@@ -44,7 +44,9 @@ quint64 dateHash(const QDate &date)
     return value;
 }
 
-QString selectDirectoryImage(const QDir &directory, const QDate &date)
+QString selectDirectoryImage(const QDir &directory,
+                             const QString &periodKey,
+                             qint64 periodOrdinal)
 {
     const QSet<QString> suffixes = supportedImageSuffixes();
     QStringList candidates;
@@ -64,13 +66,14 @@ QString selectDirectoryImage(const QDir &directory, const QDate &date)
 
     const int count = static_cast<int>(candidates.size());
     const int split = count / 2;
-    const qint64 dayNumber = date.toJulianDay();
-    const bool oddDay = ((dayNumber % 2) + 2) % 2 != 0;
+    const bool oddPeriod = ((periodOrdinal % 2) + 2) % 2 != 0;
     int index = 0;
-    if (oddDay) {
-        index = split + static_cast<int>(dateHash(date) % static_cast<quint64>(count - split));
+    if (oddPeriod) {
+        index = split
+                + static_cast<int>(periodHash(periodKey)
+                                   % static_cast<quint64>(count - split));
     } else {
-        index = static_cast<int>(dateHash(date) % static_cast<quint64>(split));
+        index = static_cast<int>(periodHash(periodKey) % static_cast<quint64>(split));
     }
     return candidates.at(index);
 }
@@ -79,7 +82,8 @@ QString selectDirectoryImage(const QDir &directory, const QDate &date)
 
 BackgroundResolution resolveBackground(const QString &configured,
                                        const QDir &configDir,
-                                       const QDate &date)
+                                       const QString &periodKey,
+                                       qint64 periodOrdinal)
 {
     if (configured.trimmed().isEmpty()) {
         return {};
@@ -95,7 +99,8 @@ BackgroundResolution resolveBackground(const QString &configured,
         };
     }
     if (info.isDir()) {
-        const QString selected = selectDirectoryImage(QDir(path), date);
+        const QString selected =
+            selectDirectoryImage(QDir(path), periodKey, periodOrdinal);
         if (selected.isEmpty()) {
             return {
                 {},
@@ -115,6 +120,16 @@ BackgroundResolution resolveBackground(const QString &configured,
         };
     }
     return {path, {}};
+}
+
+BackgroundResolution resolveBackground(const QString &configured,
+                                       const QDir &configDir,
+                                       const QDate &date)
+{
+    return resolveBackground(configured,
+                             configDir,
+                             date.toString(Qt::ISODate),
+                             date.toJulianDay());
 }
 
 } // namespace disco

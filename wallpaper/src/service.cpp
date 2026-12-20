@@ -57,21 +57,29 @@ bool WallpaperService::loadState(AppConfig *config,
     }
 
     QList<Quote> allQuotes;
-    if (!loadQuotes(m_paths.databasePath, m_paths.quoteIdsPath, &allQuotes, error)) {
+    if (!loadQuotes(m_paths.databasePath, &allQuotes, error)) {
         return false;
     }
 
-    QStringList unmatched;
-    const QList<Quote> selected =
-        filterQuotes(allQuotes, loadedConfig.speakers, &unmatched);
-    for (const QString &name : unmatched) {
+    QStringList unmatchedSpeakers;
+    QStringList unmatchedQuoteIds;
+    const QList<Quote> selected = filterQuotes(allQuotes,
+                                               loadedConfig.speakers,
+                                               loadedConfig.quoteIds,
+                                               &unmatchedSpeakers,
+                                               &unmatchedQuoteIds);
+    for (const QString &name : unmatchedSpeakers) {
         logWarning(
             QStringLiteral("speaker %1 in %2 matches no quotes").arg(name, m_paths.configPath));
     }
+    for (const QString &id : unmatchedQuoteIds) {
+        logWarning(QStringLiteral("quote id %1 in %2 was not found in the dialogue database")
+                       .arg(id, m_paths.configPath));
+    }
     if (selected.isEmpty()) {
         *error = QStringLiteral(
-                     "no quotes match the speaker whitelist in %1; "
-                     "run './disco-parrot speakers' to see available speakers")
+                     "no quotes match the configured speaker and quote_id filters in %1; "
+                     "leave both empty to allow every dialogue")
                      .arg(m_paths.configPath);
         return false;
     }
@@ -222,9 +230,10 @@ void WallpaperService::scheduleWindowRebuild()
 void WallpaperService::renderForCurrentTime(bool force)
 {
     const QDateTime now = QDateTime::currentDateTime();
-    const QDate periodDate =
-        logicalDateFor(now, m_config.wallpaper.changeTimeSeconds);
-    if (!force && m_haveRendered && periodDate == m_periodDate) {
+    const PeriodInfo period = periodFor(now,
+                                        m_config.wallpaper.changeTimeSeconds,
+                                        m_config.wallpaper.intervalMinutes);
+    if (!force && m_haveRendered && period.key == m_periodKey) {
         scheduleNextRefresh(now);
         return;
     }
@@ -233,7 +242,8 @@ void WallpaperService::renderForCurrentTime(bool force)
     QString overrideWarning;
     selectQuoteWithOverride(m_paths.statePath,
                             m_eligibleQuotes,
-                            periodDate,
+                            period.key,
+                            period.ordinal,
                             &m_quoteOverride,
                             &quote,
                             &overrideWarning);
@@ -243,7 +253,10 @@ void WallpaperService::renderForCurrentTime(bool force)
 
     const QDir configDir = QFileInfo(m_paths.configPath).absoluteDir();
     const BackgroundResolution backgroundResolution =
-        resolveBackground(m_config.wallpaper.background, configDir, periodDate);
+        resolveBackground(m_config.wallpaper.background,
+                          configDir,
+                          period.key,
+                          period.backgroundOrdinal);
 
     QImage background;
     QString backgroundDescription = QStringLiteral("built-in backdrop");
@@ -262,11 +275,11 @@ void WallpaperService::renderForCurrentTime(bool force)
 
     m_quote = quote;
     m_background = background;
-    m_periodDate = periodDate;
+    m_periodKey = period.key;
     m_haveRendered = true;
 
     logInfo(QStringLiteral("%1 — %2 (background: %3)")
-                .arg(periodDate.toString(Qt::ISODate), quote.speaker, backgroundDescription));
+                .arg(period.key, quote.speaker, backgroundDescription));
 
     for (auto &entry : m_windows) {
         entry.second->setContent(m_config.wallpaper, m_quote, m_background);
@@ -278,13 +291,14 @@ void WallpaperService::scheduleNextRefresh(const QDateTime &now)
 {
     const qint64 delay = nextRefreshDelayMs(now,
                                             m_config.wallpaper.changeTimeSeconds,
-                                            kMaximumRefreshDelayMs);
+                                            kMaximumRefreshDelayMs,
+                                            m_config.wallpaper.intervalMinutes);
     m_refreshTimer.start(static_cast<int>(delay));
 }
 
 bool WallpaperService::cycleNextQuote(Quote *nextQuote, QString *error)
 {
-    if (!m_haveRendered || m_eligibleQuotes.isEmpty() || !m_periodDate.isValid()) {
+    if (!m_haveRendered || m_eligibleQuotes.isEmpty() || m_periodKey.isEmpty()) {
         *error = QStringLiteral("the wallpaper service is still starting");
         return false;
     }
@@ -297,7 +311,7 @@ bool WallpaperService::cycleNextQuote(Quote *nextQuote, QString *error)
 
     const Quote &quote = m_eligibleQuotes.at(nextIndex);
     const QuoteOverride candidate{
-        m_periodDate,
+        m_periodKey,
         nextIndex,
         quote.speaker,
         quote.text,
@@ -312,7 +326,7 @@ bool WallpaperService::cycleNextQuote(Quote *nextQuote, QString *error)
         entry.second->setContent(m_config.wallpaper, m_quote, m_background);
     }
     logInfo(QStringLiteral("%1 — next quote: %2 (background: unchanged)")
-                .arg(m_periodDate.toString(Qt::ISODate), m_quote.speaker));
+                .arg(m_periodKey, m_quote.speaker));
 
     if (nextQuote) {
         *nextQuote = m_quote;

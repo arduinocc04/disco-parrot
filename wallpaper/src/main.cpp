@@ -52,7 +52,6 @@ void writeTopLevelUsage(FILE *stream)
 
 void addPathOptions(QCommandLineParser &parser,
                     const QString &defaultConfig,
-                    const QString &defaultIds,
                     const QString &defaultDb)
 {
     parser.addOption(QCommandLineOption(
@@ -60,11 +59,6 @@ void addPathOptions(QCommandLineParser &parser,
         QStringLiteral("Config JSON file (default: %1).").arg(defaultConfig),
         QStringLiteral("file"),
         defaultConfig));
-    parser.addOption(QCommandLineOption(
-        QStringLiteral("ids"),
-        QStringLiteral("Curated dialogue id list (default: %1).").arg(defaultIds),
-        QStringLiteral("file"),
-        defaultIds));
     parser.addOption(QCommandLineOption(
         QStringLiteral("db"),
         QStringLiteral("Elysia SQLite dialogue database (default: %1).").arg(defaultDb),
@@ -128,7 +122,6 @@ bool parsePreviewTime(const QString &value, QDateTime *when, QString *error)
 
 bool loadPreviewState(const QString &configPath,
                       const QString &dbPath,
-                      const QString &idsPath,
                       disco::AppConfig *config,
                       QList<disco::Quote> *eligibleQuotes,
                       QString *error)
@@ -138,20 +131,29 @@ bool loadPreviewState(const QString &configPath,
     }
 
     QList<disco::Quote> quotes;
-    if (!disco::loadQuotes(dbPath, idsPath, &quotes, error)) {
+    if (!disco::loadQuotes(dbPath, &quotes, error)) {
         return false;
     }
 
-    QStringList unmatched;
-    *eligibleQuotes = disco::filterQuotes(quotes, config->speakers, &unmatched);
-    for (const QString &name : unmatched) {
+    QStringList unmatchedSpeakers;
+    QStringList unmatchedQuoteIds;
+    *eligibleQuotes = disco::filterQuotes(quotes,
+                                          config->speakers,
+                                          config->quoteIds,
+                                          &unmatchedSpeakers,
+                                          &unmatchedQuoteIds);
+    for (const QString &name : unmatchedSpeakers) {
         disco::logWarning(
             QStringLiteral("speaker %1 in %2 matches no quotes").arg(name, configPath));
     }
+    for (const QString &id : unmatchedQuoteIds) {
+        disco::logWarning(QStringLiteral("quote id %1 in %2 was not found in the dialogue database")
+                              .arg(id, configPath));
+    }
     if (eligibleQuotes->isEmpty()) {
         *error = QStringLiteral(
-                     "no quotes match the speaker whitelist in %1; "
-                     "run './disco-parrot speakers' to see available speakers")
+                     "no quotes match the configured speaker and quote_id filters in %1; "
+                     "leave both empty to allow every dialogue")
                      .arg(configPath);
         return false;
     }
@@ -180,12 +182,16 @@ int renderPreview(const QCommandLineParser &parser,
         return 2;
     }
 
-    const QDate periodDate =
-        disco::logicalDateFor(when, config.wallpaper.changeTimeSeconds);
-    const disco::Quote quote = disco::pickQuote(eligibleQuotes, periodDate);
+    const disco::PeriodInfo period = disco::periodFor(
+        when, config.wallpaper.changeTimeSeconds, config.wallpaper.intervalMinutes);
+    const disco::Quote quote =
+        disco::pickQuote(eligibleQuotes, period.key, period.ordinal);
     const QDir configDir = QFileInfo(configPath).absoluteDir();
     const disco::BackgroundResolution backgroundSelection =
-        disco::resolveBackground(config.wallpaper.background, configDir, periodDate);
+        disco::resolveBackground(config.wallpaper.background,
+                                 configDir,
+                                 period.key,
+                                 period.backgroundOrdinal);
 
     QImage background;
     if (!backgroundSelection.warning.isEmpty()) {
@@ -209,7 +215,7 @@ int renderPreview(const QCommandLineParser &parser,
     out << QStringLiteral("Rendered %1x%2 preview for %3 to %4\n")
                .arg(size.width())
                .arg(size.height())
-               .arg(periodDate.toString(Qt::ISODate), outputPath)
+               .arg(period.key, outputPath)
         << disco::formatQuote(quote) << '\n';
     return 0;
 }
@@ -253,7 +259,6 @@ int runPreviewCommand(int argc, char *argv[])
 
     const QDir sourceDir(sourceDirectory());
     const QString defaultConfig = sourceDir.filePath(QStringLiteral("config.json"));
-    const QString defaultIds = sourceDir.filePath(QStringLiteral("quote_ids.txt"));
     const QString defaultDb =
         sourceDir.filePath(QStringLiteral("sources/elysia/db/DiscoElysium.db"));
 
@@ -265,7 +270,7 @@ int runPreviewCommand(int argc, char *argv[])
     parser.addPositionalArgument(
         QStringLiteral("preview"),
         QStringLiteral("Render one wallpaper image and exit."));
-    addPathOptions(parser, defaultConfig, defaultIds, defaultDb);
+    addPathOptions(parser, defaultConfig, defaultDb);
     parser.addOption(QCommandLineOption(
         QStringLiteral("at"),
         QStringLiteral("Preview date/time in ISO format."),
@@ -289,14 +294,13 @@ int runPreviewCommand(int argc, char *argv[])
     }
 
     const QString configPath = absoluteOptionPath(parser, QStringLiteral("config"));
-    const QString idsPath = absoluteOptionPath(parser, QStringLiteral("ids"));
     const QString dbPath = absoluteOptionPath(parser, QStringLiteral("db"));
     const QString outputPath = absoluteOptionPath(parser, QStringLiteral("output"));
 
     disco::AppConfig config;
     QList<disco::Quote> eligibleQuotes;
     QString error;
-    if (!loadPreviewState(configPath, dbPath, idsPath, &config, &eligibleQuotes, &error)) {
+    if (!loadPreviewState(configPath, dbPath, &config, &eligibleQuotes, &error)) {
         disco::logError(error);
         return 1;
     }
@@ -311,7 +315,6 @@ int runConfigureCommand(int argc, char *argv[])
 
     const QDir sourceDir(sourceDirectory());
     const QString defaultConfig = sourceDir.filePath(QStringLiteral("config.json"));
-    const QString defaultIds = sourceDir.filePath(QStringLiteral("quote_ids.txt"));
     const QString defaultDb =
         sourceDir.filePath(QStringLiteral("sources/elysia/db/DiscoElysium.db"));
 
@@ -323,14 +326,13 @@ int runConfigureCommand(int argc, char *argv[])
     parser.addPositionalArgument(
         QStringLiteral("configure"),
         QStringLiteral("Open the GUI configuration editor."));
-    addPathOptions(parser, defaultConfig, defaultIds, defaultDb);
+    addPathOptions(parser, defaultConfig, defaultDb);
     parser.process(app);
     if (!checkCommandPosition(parser, QStringLiteral("configure"))) {
         return 2;
     }
 
     const QString configPath = absoluteOptionPath(parser, QStringLiteral("config"));
-    const QString idsPath = absoluteOptionPath(parser, QStringLiteral("ids"));
     const QString dbPath = absoluteOptionPath(parser, QStringLiteral("db"));
 
     disco::AppConfig config;
@@ -346,7 +348,7 @@ int runConfigureCommand(int argc, char *argv[])
     }
 
     QList<disco::Quote> allQuotes;
-    if (!disco::loadQuotes(dbPath, idsPath, &allQuotes, &error)) {
+    if (!disco::loadQuotes(dbPath, &allQuotes, &error)) {
         QMessageBox::critical(nullptr,
                               QStringLiteral("Cannot load quote data"),
                               error);
@@ -380,7 +382,6 @@ int runTuiCommand(int argc, char *argv[])
 
     const QDir sourceDir(sourceDirectory());
     const QString defaultConfig = sourceDir.filePath(QStringLiteral("config.json"));
-    const QString defaultIds = sourceDir.filePath(QStringLiteral("quote_ids.txt"));
     const QString defaultDb =
         sourceDir.filePath(QStringLiteral("sources/elysia/db/DiscoElysium.db"));
 
@@ -392,14 +393,13 @@ int runTuiCommand(int argc, char *argv[])
     parser.addPositionalArgument(
         QStringLiteral("tui"),
         QStringLiteral("Open the terminal configuration editor."));
-    addPathOptions(parser, defaultConfig, defaultIds, defaultDb);
+    addPathOptions(parser, defaultConfig, defaultDb);
     parser.process(app);
     if (!checkCommandPosition(parser, QStringLiteral("tui"))) {
         return 2;
     }
 
     const QString configPath = absoluteOptionPath(parser, QStringLiteral("config"));
-    const QString idsPath = absoluteOptionPath(parser, QStringLiteral("ids"));
     const QString dbPath = absoluteOptionPath(parser, QStringLiteral("db"));
 
     disco::AppConfig config;
@@ -410,7 +410,7 @@ int runTuiCommand(int argc, char *argv[])
     }
 
     QList<disco::Quote> allQuotes;
-    if (!disco::loadQuotes(dbPath, idsPath, &allQuotes, &error)) {
+    if (!disco::loadQuotes(dbPath, &allQuotes, &error)) {
         disco::logError(error);
         return 1;
     }
@@ -431,7 +431,6 @@ int runDaemonCommand(int argc, char *argv[])
 
     const QDir sourceDir(sourceDirectory());
     const QString defaultConfig = sourceDir.filePath(QStringLiteral("config.json"));
-    const QString defaultIds = sourceDir.filePath(QStringLiteral("quote_ids.txt"));
     const QString defaultDb =
         sourceDir.filePath(QStringLiteral("sources/elysia/db/DiscoElysium.db"));
 
@@ -443,7 +442,7 @@ int runDaemonCommand(int argc, char *argv[])
     parser.addPositionalArgument(
         QStringLiteral("daemon"),
         QStringLiteral("Start the native Wayland wallpaper daemon."));
-    addPathOptions(parser, defaultConfig, defaultIds, defaultDb);
+    addPathOptions(parser, defaultConfig, defaultDb);
     parser.process(app);
     if (!checkCommandPosition(parser, QStringLiteral("daemon"))) {
         return 2;
@@ -459,12 +458,10 @@ int runDaemonCommand(int argc, char *argv[])
     }
 
     const QString configPath = absoluteOptionPath(parser, QStringLiteral("config"));
-    const QString idsPath = absoluteOptionPath(parser, QStringLiteral("ids"));
     const QString dbPath = absoluteOptionPath(parser, QStringLiteral("db"));
 
     disco::WallpaperService service({
         configPath,
-        idsPath,
         dbPath,
         disco::defaultStateFilePath(),
         disco::defaultSocketPath(),

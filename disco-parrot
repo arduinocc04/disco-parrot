@@ -11,6 +11,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import math
 import re
 import sqlite3
 import subprocess
@@ -19,7 +20,6 @@ from collections import Counter
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-QUOTE_IDS_FILE = BASE_DIR / "quote_ids.txt"
 ELYSIA_DB = BASE_DIR / "sources" / "elysia" / "db" / "DiscoElysium.db"
 CONFIG_FILE = BASE_DIR / "config.json"
 APP_NAME = "Disco Elysium"
@@ -93,80 +93,59 @@ def extract_quote_text(raw: str) -> str:
     return text.strip()
 
 
-def load_quote_ids(path: Path) -> list[tuple[int, int]]:
-    """Read curated ``conversationid:dialogueid`` references from a text file."""
-    ids: list[tuple[int, int]] = []
-    seen: set[tuple[int, int]] = set()
-    with path.open(encoding="utf-8") as handle:
-        for line_number, raw_line in enumerate(handle, 1):
-            line = raw_line.strip()
-            if not line or line.startswith("#"):
-                continue
-            value = line.removeprefix("elysia:")
-            parts = value.split(":")
-            if len(parts) != 2 or not all(part.isdigit() for part in parts):
-                raise ValueError(
-                    f"{path}:{line_number}: expected conversation:dialogue id, got {line!r}"
-                )
-            key = (int(parts[0]), int(parts[1]))
-            if key not in seen:
-                seen.add(key)
-                ids.append(key)
-    if not ids:
-        raise ValueError(f"{path}: no dialogue ids listed")
-    return ids
-
-
-def load_quotes(
-    db_path: Path = ELYSIA_DB,
-    ids_path: Path = QUOTE_IDS_FILE,
-) -> list[dict[str, str]]:
-    """Load the curated quotes directly from the Elysia SQLite database."""
+def load_quotes(db_path: Path = ELYSIA_DB) -> list[dict[str, str]]:
+    """Load every non-empty dialogue directly from the Elysia SQLite database."""
     if not db_path.exists():
         raise FileNotFoundError(
             f"{db_path}: Elysia dialogue database not found; {SUBMODULE_HINT}"
         )
-    ids = load_quote_ids(ids_path)
     quotes: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
     con = sqlite3.connect(db_path)
     try:
-        for conversationid, dialogueid in ids:
-            row = con.execute(
-                """
-                SELECT a.name, d.dialoguetext
-                FROM dentries d
-                JOIN actors a ON a.id = d.actor
-                WHERE d.conversationid = ? AND d.id = ?
-                """,
-                (conversationid, dialogueid),
-            ).fetchone()
-            if row is None:
-                raise ValueError(
-                    f"{ids_path}: dialogue {conversationid}:{dialogueid} not found in {db_path}"
-                )
-            actor, raw_text = row
+        cursor = con.execute(
+            """
+            SELECT d.conversationid, d.id, a.name, d.dialoguetext
+            FROM dentries d
+            JOIN actors a ON a.id = d.actor
+            WHERE d.dialoguetext IS NOT NULL
+              AND d.dialoguetext != '0'
+              AND TRIM(d.dialoguetext) != ''
+            ORDER BY d.conversationid, d.id
+            """
+        )
+        for conversationid, dialogueid, actor, raw_text in cursor:
             text = extract_quote_text(raw_text)
             if not text:
-                raise ValueError(
-                    f"{ids_path}: dialogue {conversationid}:{dialogueid} has no text"
-                )
+                continue
+            speaker = SPEAKER_ALIASES.get(actor, actor)
+            key = (speaker, text)
+            if key in seen:
+                continue
+            seen.add(key)
             quotes.append(
                 {
-                    "speaker": SPEAKER_ALIASES.get(actor, actor),
+                    "speaker": speaker,
                     "text": text,
+                    "source": f"{conversationid}:{dialogueid}",
                 }
             )
     finally:
         con.close()
     if not quotes:
-        raise ValueError(f"{ids_path}: no quotes loaded")
+        raise ValueError(f"{db_path}: no quotes loaded")
     return quotes
 
 
-def load_config(path: Path, missing_ok: bool = True) -> dict[str, list[str]]:
+def load_config(path: Path, missing_ok: bool = True) -> dict[str, object]:
     if not path.exists():
         if missing_ok:
-            return {"speakers": []}
+            return {
+                "speakers": [],
+                "quote_ids": [],
+                "change_time_seconds": 0,
+                "interval_minutes": 0,
+            }
         raise FileNotFoundError(f"{path}: config file not found")
     with path.open(encoding="utf-8") as handle:
         config = json.load(handle)
@@ -177,28 +156,96 @@ def load_config(path: Path, missing_ok: bool = True) -> dict[str, list[str]]:
         speakers = []
     if not isinstance(speakers, list) or not all(isinstance(s, str) for s in speakers):
         raise ValueError(f"{path}: 'speakers' must be a list of speaker names")
-    return {"speakers": speakers}
+    quote_ids = config.get("quote_ids", [])
+    if quote_ids is None:
+        quote_ids = []
+    if not isinstance(quote_ids, list) or not all(isinstance(q, str) for q in quote_ids):
+        raise ValueError(f"{path}: 'quote_ids' must be a list of conversation:dialogue ids")
+
+    wallpaper = config.get("wallpaper", {})
+    if wallpaper is None:
+        wallpaper = {}
+    if not isinstance(wallpaper, dict):
+        raise ValueError(f"{path}: 'wallpaper' must be a JSON object")
+
+    change_time = wallpaper.get("change_time", "00:00")
+    if not isinstance(change_time, str) or not re.fullmatch(
+        r"(?:[01]\d|2[0-3]):[0-5]\d", change_time
+    ):
+        raise ValueError(f"{path}: 'wallpaper.change_time' must use 24-hour HH:MM format")
+    change_hours, change_minutes = (int(part) for part in change_time.split(":"))
+
+    interval_minutes = wallpaper.get("interval_minutes", 0)
+    if (
+        isinstance(interval_minutes, bool)
+        or not isinstance(interval_minutes, int)
+        or not 0 <= interval_minutes <= 525600
+    ):
+        raise ValueError(
+            f"{path}: 'wallpaper.interval_minutes' must be an integer from 0 to 525600"
+        )
+
+    return {
+        "speakers": speakers,
+        "quote_ids": quote_ids,
+        "change_time_seconds": change_hours * 3600 + change_minutes * 60,
+        "interval_minutes": interval_minutes,
+    }
 
 
 def _speaker_key(name: str) -> str:
     return " ".join(name.split()).casefold()
 
 
+def _quote_id_key(value: str) -> str:
+    return value.strip().removeprefix("elysia:")
+
+
 def select_quotes(
     quotes: list[dict[str, str]],
     allowed_speakers: list[str],
-) -> tuple[list[dict[str, str]], list[str]]:
-    """Filter quotes to the speaker whitelist. An empty whitelist allows all."""
+    allowed_quote_ids: list[str] | None = None,
+) -> tuple[list[dict[str, str]], list[str], list[str]]:
+    """Filter by speaker and quote id. Empty lists mean no restriction."""
     allowed = {_speaker_key(name) for name in allowed_speakers if name.strip()}
-    if not allowed:
-        return quotes, []
-    available = {_speaker_key(quote["speaker"]) for quote in quotes}
-    unmatched = []
-    for name in allowed_speakers:
-        if name.strip() and _speaker_key(name) not in available and name not in unmatched:
-            unmatched.append(name)
-    filtered = [quote for quote in quotes if _speaker_key(quote["speaker"]) in allowed]
-    return filtered, unmatched
+    allowed_ids = {
+        _quote_id_key(value)
+        for value in (allowed_quote_ids or [])
+        if _quote_id_key(value)
+    }
+
+    unmatched_speakers: list[str] = []
+    if allowed:
+        available = {_speaker_key(quote["speaker"]) for quote in quotes}
+        for name in allowed_speakers:
+            if (
+                name.strip()
+                and _speaker_key(name) not in available
+                and name not in unmatched_speakers
+            ):
+                unmatched_speakers.append(name)
+
+    unmatched_quote_ids: list[str] = []
+    if allowed_ids:
+        available_ids = {_quote_id_key(quote.get("source", "")) for quote in quotes}
+        for value in allowed_quote_ids or []:
+            key = _quote_id_key(value)
+            if key and key not in available_ids and value not in unmatched_quote_ids:
+                unmatched_quote_ids.append(value)
+
+    if not allowed and not allowed_ids:
+        return quotes, unmatched_speakers, unmatched_quote_ids
+
+    filtered = [
+        quote
+        for quote in quotes
+        if (not allowed or _speaker_key(quote["speaker"]) in allowed)
+        and (
+            not allowed_ids
+            or _quote_id_key(quote.get("source", "")) in allowed_ids
+        )
+    ]
+    return filtered, unmatched_speakers, unmatched_quote_ids
 
 
 def _pick_index(quotes: list[dict[str, str]], period: str, ordinal: int) -> int:
@@ -222,12 +269,26 @@ def pick_quote(
     quotes: list[dict[str, str]],
     when: dt.datetime,
     hourly: bool = False,
+    change_time_seconds: int = 0,
+    interval_minutes: int = 0,
 ) -> dict[str, str]:
-    period_format = "%Y-%m-%d-%H" if hourly else "%Y-%m-%d"
-    ordinal = when.date().toordinal()
     if hourly:
-        ordinal = ordinal * 24 + when.hour
-    period = when.strftime(period_format)
+        period = when.strftime("%Y-%m-%d-%H")
+        ordinal = when.date().toordinal() * 24 + when.hour
+    elif interval_minutes > 0:
+        interval_seconds = interval_minutes * 60
+        period_index = math.floor(when.timestamp()) // interval_seconds
+        period = f"interval:{interval_minutes}:{period_index}"
+        ordinal = period_index
+    else:
+        logical_date = when.date()
+        seconds_today = (
+            when.hour * 3600 + when.minute * 60 + when.second + when.microsecond / 1_000_000
+        )
+        if seconds_today < change_time_seconds:
+            logical_date -= dt.timedelta(days=1)
+        period = logical_date.isoformat()
+        ordinal = logical_date.toordinal()
     return quotes[_pick_index(quotes, period, ordinal)]
 
 
@@ -288,17 +349,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Elysia SQLite dialogue database (default: sources/elysia/db/DiscoElysium.db)",
     )
     common.add_argument(
-        "--ids",
-        metavar="FILE",
-        type=Path,
-        default=QUOTE_IDS_FILE,
-        help="Curated dialogue id list (default: quote_ids.txt next to this script)",
-    )
-    common.add_argument(
         "--config",
         metavar="FILE",
         type=Path,
-        help="Speaker whitelist config to read (default: config.json next to this script)",
+        help="Quote/speaker filter config to read (default: config.json next to this script)",
     )
 
     selection = argparse.ArgumentParser(add_help=False, parents=[common])
@@ -329,16 +383,24 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     config_path = args.config if args.config is not None else CONFIG_FILE
     try:
-        quotes = load_quotes(args.db, args.ids)
+        quotes = load_quotes(args.db)
         config = load_config(config_path, missing_ok=args.config is None)
     except (OSError, ValueError, sqlite3.Error, json.JSONDecodeError) as exc:
         print(f"disco-parrot: {exc}", file=sys.stderr)
         return 1
 
-    selected, unmatched = select_quotes(quotes, config["speakers"])
-    for name in unmatched:
+    selected, unmatched_speakers, unmatched_quote_ids = select_quotes(
+        quotes, config["speakers"], config["quote_ids"]
+    )
+    for name in unmatched_speakers:
         print(
             f"disco-parrot: warning: speaker {name!r} in {config_path} matches no quotes",
+            file=sys.stderr,
+        )
+    for quote_id in unmatched_quote_ids:
+        print(
+            f"disco-parrot: warning: quote id {quote_id!r} in {config_path} "
+            "was not found in the dialogue database",
             file=sys.stderr,
         )
 
@@ -348,14 +410,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if not selected:
         print(
-            f"disco-parrot: no quotes match the speaker whitelist in {config_path}; "
-            "run 'disco-parrot speakers' to see available speakers",
+            f"disco-parrot: no dialogues match the configured speaker and quote_id "
+            f"filters in {config_path}; leave both empty to allow every dialogue",
             file=sys.stderr,
         )
         return 1
 
     when = args.at if args.at is not None else dt.datetime.now()
-    quote = pick_quote(selected, when, hourly=args.hourly)
+    quote = pick_quote(
+        selected,
+        when,
+        hourly=args.hourly,
+        change_time_seconds=config["change_time_seconds"],
+        interval_minutes=config["interval_minutes"],
+    )
     if args.command == "quote":
         print(format_quote(quote))
         return 0

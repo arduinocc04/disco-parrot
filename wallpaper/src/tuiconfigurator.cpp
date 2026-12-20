@@ -25,6 +25,7 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
+#include <utility>
 
 namespace disco {
 namespace {
@@ -388,13 +389,15 @@ public:
         General = 0,
         Appearance = 1,
         Speakers = 2,
-        Preview = 3,
+        Quotes = 3,
+        Preview = 4,
     };
 
     enum class EditKind {
         None,
         Background,
         ChangeTime,
+        IntervalMinutes,
         Overlay,
         QuoteFont,
         QuoteSize,
@@ -404,6 +407,7 @@ public:
         SpeakerColor,
         Monitors,
         SpeakerFilter,
+        QuoteFilter,
     };
 
     enum class StatusKind {
@@ -472,6 +476,26 @@ public:
             m_speakers.append({name, key, 0, false, true});
             usedKeys.insert(key);
         }
+
+        QSet<QString> knownQuoteIds;
+        for (const Quote &quote : m_allQuotes) {
+            if (!quote.sourceId.isEmpty()) {
+                knownQuoteIds.insert(quoteIdKey(quote.sourceId));
+            }
+        }
+        QSet<QString> unknownQuoteIds;
+        for (const QString &id : m_config.quoteIds) {
+            const QString key = quoteIdKey(id);
+            if (key.isEmpty()) {
+                continue;
+            }
+            m_selectedQuoteIds.insert(key);
+            if (!knownQuoteIds.contains(key) && !unknownQuoteIds.contains(key)) {
+                m_unknownQuoteIds.append(id);
+                unknownQuoteIds.insert(key);
+            }
+        }
+        rebuildFilteredQuotes();
     }
 
     int run()
@@ -558,10 +582,10 @@ private:
 
     void save()
     {
-        if (filterQuotes(m_allQuotes, m_config.speakers, nullptr).isEmpty()) {
+        if (filterQuotes(m_allQuotes, m_config.speakers, m_config.quoteIds).isEmpty()) {
             setStatus(QStringLiteral(
-                          "Cannot save: no quotes match the selected speakers. "
-                          "Allow all speakers or choose an available speaker."),
+                          "Cannot save: no dialogues match the selected speakers and quote "
+                          "selection. Allow more speakers or clear the quote selection."),
                       StatusKind::Error);
             return;
         }
@@ -610,6 +634,73 @@ private:
         clearStatus();
     }
 
+    void rebuildFilteredQuotes()
+    {
+        m_filteredQuoteIndices.clear();
+        const QString needle = m_quoteFilter.trimmed();
+        for (int i = 0; i < m_allQuotes.size(); ++i) {
+            const Quote &quote = m_allQuotes.at(i);
+            if (needle.isEmpty() || quote.speaker.contains(needle, Qt::CaseInsensitive)
+                || quote.text.contains(needle, Qt::CaseInsensitive)
+                || quote.sourceId.contains(needle, Qt::CaseInsensitive)) {
+                m_filteredQuoteIndices.append(i);
+            }
+        }
+        m_quoteCursor = 0;
+        m_quoteScroll = 0;
+    }
+
+    void rebuildQuoteSelection()
+    {
+        QStringList ids;
+        QSet<QString> emitted;
+        for (const Quote &quote : m_allQuotes) {
+            if (quote.sourceId.isEmpty()) {
+                continue;
+            }
+            const QString key = quoteIdKey(quote.sourceId);
+            if (m_selectedQuoteIds.contains(key) && !emitted.contains(key)) {
+                ids.append(quote.sourceId);
+                emitted.insert(key);
+            }
+        }
+        for (const QString &id : m_unknownQuoteIds) {
+            const QString key = quoteIdKey(id);
+            if (m_selectedQuoteIds.contains(key) && !emitted.contains(key)) {
+                ids.append(id);
+                emitted.insert(key);
+            }
+        }
+        m_config.quoteIds = ids;
+    }
+
+    void setAllFilteredQuotes(bool selected)
+    {
+        for (int index : std::as_const(m_filteredQuoteIndices)) {
+            const QString key = quoteIdKey(m_allQuotes.at(index).sourceId);
+            if (key.isEmpty()) {
+                continue;
+            }
+            if (selected) {
+                m_selectedQuoteIds.insert(key);
+            } else {
+                m_selectedQuoteIds.remove(key);
+            }
+        }
+        rebuildQuoteSelection();
+        m_modified = true;
+        clearStatus();
+    }
+
+    void clearAllQuotes()
+    {
+        m_selectedQuoteIds.clear();
+        m_unknownQuoteIds.clear();
+        m_config.quoteIds.clear();
+        m_modified = true;
+        clearStatus();
+    }
+
     void cycleAlignment(int delta)
     {
         int value = static_cast<int>(m_config.wallpaper.alignment);
@@ -645,6 +736,14 @@ private:
         clearStatus();
     }
 
+    void toggleScheduleMode()
+    {
+        m_config.wallpaper.intervalMinutes =
+            m_config.wallpaper.intervalMinutes > 0 ? 0 : 60;
+        m_modified = true;
+        clearStatus();
+    }
+
     void activateGeneralSelection()
     {
         switch (m_selection) {
@@ -654,11 +753,21 @@ private:
                       m_config.wallpaper.background);
             break;
         case 1:
+            toggleScheduleMode();
+            break;
+        case 2:
             beginEdit(EditKind::ChangeTime,
                       QStringLiteral("Change time"),
                       formatChangeTime(m_config.wallpaper.changeTimeSeconds));
             break;
-        case 2:
+        case 3:
+            beginEdit(EditKind::IntervalMinutes,
+                      QStringLiteral("Interval minutes"),
+                      QString::number(m_config.wallpaper.intervalMinutes > 0
+                                          ? m_config.wallpaper.intervalMinutes
+                                          : 60));
+            break;
+        case 4:
             beginEdit(EditKind::Monitors,
                       QStringLiteral("Monitors"),
                       m_config.wallpaper.monitors.join(QStringLiteral(", ")));
@@ -748,21 +857,21 @@ private:
         }
 
         if (event.key == Key::Tab) {
-            switchTab(static_cast<Tab>((static_cast<int>(m_tab) + 1) % 4));
+            switchTab(static_cast<Tab>((static_cast<int>(m_tab) + 1) % 5));
             return true;
         }
         if (event.key == Key::BackTab) {
-            switchTab(static_cast<Tab>((static_cast<int>(m_tab) + 3) % 4));
+            switchTab(static_cast<Tab>((static_cast<int>(m_tab) + 4) % 5));
             return true;
         }
-        if (isChar && event.byte >= '1' && event.byte <= '4') {
+        if (isChar && event.byte >= '1' && event.byte <= '5') {
             switchTab(static_cast<Tab>(event.byte - '1'));
             return true;
         }
 
         switch (m_tab) {
         case Tab::General: {
-            constexpr int count = 3;
+            constexpr int count = 5;
             if (event.key == Key::Up) {
                 m_selection = (m_selection + count - 1) % count;
             } else if (event.key == Key::Down) {
@@ -773,6 +882,9 @@ private:
                 m_selection = count - 1;
             } else if (event.key == Key::Enter || event.key == Key::Space) {
                 activateGeneralSelection();
+            } else if ((event.key == Key::Left || event.key == Key::Right)
+                       && m_selection == 1) {
+                toggleScheduleMode();
             }
             return true;
         }
@@ -842,6 +954,53 @@ private:
             }
             return true;
         }
+        case Tab::Quotes: {
+            const int pageSize = std::max(1, m_rows - 9);
+            if (!m_filteredQuoteIndices.isEmpty()) {
+                m_quoteCursor = std::clamp(
+                    m_quoteCursor, 0, static_cast<int>(m_filteredQuoteIndices.size()) - 1);
+                if (event.key == Key::Up) {
+                    m_quoteCursor = std::max(0, m_quoteCursor - 1);
+                } else if (event.key == Key::Down) {
+                    m_quoteCursor = std::min(
+                        static_cast<int>(m_filteredQuoteIndices.size()) - 1, m_quoteCursor + 1);
+                } else if (event.key == Key::PageUp) {
+                    m_quoteCursor = std::max(0, m_quoteCursor - pageSize);
+                } else if (event.key == Key::PageDown) {
+                    m_quoteCursor = std::min(
+                        static_cast<int>(m_filteredQuoteIndices.size()) - 1,
+                        m_quoteCursor + pageSize);
+                } else if (event.key == Key::Home) {
+                    m_quoteCursor = 0;
+                } else if (event.key == Key::End) {
+                    m_quoteCursor = static_cast<int>(m_filteredQuoteIndices.size()) - 1;
+                } else if (event.key == Key::Space || event.key == Key::Enter) {
+                    const Quote &quote =
+                        m_allQuotes.at(m_filteredQuoteIndices.at(m_quoteCursor));
+                    const QString key = quoteIdKey(quote.sourceId);
+                    if (!key.isEmpty()) {
+                        if (m_selectedQuoteIds.contains(key)) {
+                            m_selectedQuoteIds.remove(key);
+                        } else {
+                            m_selectedQuoteIds.insert(key);
+                        }
+                        rebuildQuoteSelection();
+                        m_modified = true;
+                        clearStatus();
+                    }
+                }
+            }
+            if (isChar && character == '/') {
+                beginEdit(EditKind::QuoteFilter,
+                          QStringLiteral("Quote search"),
+                          m_quoteFilter);
+            } else if (isChar && character == 'a') {
+                setAllFilteredQuotes(true);
+            } else if (isChar && character == 'c') {
+                clearAllQuotes();
+            }
+            return true;
+        }
         case Tab::Preview: {
             const int pageSize = std::max(1, m_rows - 9);
             if (event.key == Key::Up) {
@@ -904,6 +1063,18 @@ private:
                 return true;
             }
             m_config.wallpaper.changeTimeSeconds = *seconds;
+            break;
+        }
+        case EditKind::IntervalMinutes: {
+            bool ok = false;
+            const int minutes = trimmed.toInt(&ok);
+            if (!ok || minutes < 1 || minutes > kMaximumIntervalMinutes) {
+                m_edit.error =
+                    QStringLiteral("Enter a whole number from 1 to %1 minutes.")
+                        .arg(kMaximumIntervalMinutes);
+                return true;
+            }
+            m_config.wallpaper.intervalMinutes = minutes;
             break;
         }
         case EditKind::Overlay: {
@@ -987,6 +1158,11 @@ private:
             m_filteredScroll = 0;
             configChanged = false;
             break;
+        case EditKind::QuoteFilter:
+            m_quoteFilter = trimmed;
+            rebuildFilteredQuotes();
+            configChanged = false;
+            break;
         case EditKind::None:
             configChanged = false;
             break;
@@ -1017,7 +1193,8 @@ private:
             QStringLiteral("1 General"),
             QStringLiteral("2 Appearance"),
             QStringLiteral("3 Speakers"),
-            QStringLiteral("4 Preview"),
+            QStringLiteral("4 Quotes"),
+            QStringLiteral("5 Preview"),
         };
         screen += QByteArrayLiteral("\x1b[2;1H");
         int used = 0;
@@ -1053,8 +1230,24 @@ private:
                              .arg(m_config.wallpaper.background.isEmpty()
                                       ? QStringLiteral("(built-in backdrop)")
                                       : m_config.wallpaper.background));
-            lines.append(QStringLiteral(" Change time: %1 (local)")
-                             .arg(formatChangeTime(m_config.wallpaper.changeTimeSeconds)));
+            lines.append(
+                QStringLiteral(" Schedule:    %1")
+                    .arg(scheduleSummary(m_config.wallpaper.changeTimeSeconds,
+                                         m_config.wallpaper.intervalMinutes)));
+            lines.append(
+                QStringLiteral(" Daily time:  %1%2")
+                    .arg(formatChangeTime(m_config.wallpaper.changeTimeSeconds))
+                    .arg(m_config.wallpaper.intervalMinutes > 0
+                             ? QStringLiteral(" (inactive)")
+                             : QStringLiteral(" (local)")));
+            lines.append(
+                QStringLiteral(" Interval:    %1")
+                    .arg(m_config.wallpaper.intervalMinutes > 0
+                             ? QStringLiteral("every %1 (%2 min)")
+                                   .arg(formatIntervalMinutes(
+                                            m_config.wallpaper.intervalMinutes))
+                                   .arg(m_config.wallpaper.intervalMinutes)
+                             : QStringLiteral("(inactive — daily schedule)")));
             lines.append(QStringLiteral(" Monitors:    %1")
                              .arg(m_config.wallpaper.monitors.isEmpty()
                                       ? QStringLiteral("All connected monitors")
@@ -1070,8 +1263,24 @@ private:
                 lines.append(QStringLiteral(" %1").arg(part));
             }
             lines.append(QString());
-            lines.append(QStringLiteral(" Monitors are comma-separated output names (for example "
-                                        "eDP-1, DP-2). Empty means every connected monitor."));
+            const QStringList scheduleHelp = wrapLine(
+                QStringLiteral(
+                    "Toggle Schedule between daily and fixed interval. Interval accepts any "
+                    "whole number of minutes from 1 to %1.")
+                    .arg(kMaximumIntervalMinutes),
+                m_cols - 3);
+            for (const QString &part : scheduleHelp) {
+                lines.append(QStringLiteral(" %1").arg(part));
+            }
+            lines.append(QString());
+            const QStringList monitorHelp = wrapLine(
+                QStringLiteral(
+                    "Monitors are comma-separated output names (for example eDP-1, DP-2). "
+                    "Empty means every connected monitor."),
+                m_cols - 3);
+            for (const QString &part : monitorHelp) {
+                lines.append(QStringLiteral(" %1").arg(part));
+            }
             for (int i = 0; i < std::min<int>(lines.size(), contentHeight); ++i) {
                 screen += QStringLiteral("\x1b[%1;1H").arg(contentTop + i).toUtf8();
                 if (i == m_selection) {
@@ -1176,6 +1385,69 @@ private:
             return;
         }
 
+        if (m_tab == Tab::Quotes) {
+            const int listHeight = std::max(1, contentHeight - 2);
+            const QList<int> &visible = m_filteredQuoteIndices;
+            if (!visible.isEmpty()) {
+                m_quoteCursor =
+                    std::clamp(m_quoteCursor, 0, static_cast<int>(visible.size()) - 1);
+                if (m_quoteCursor < m_quoteScroll) {
+                    m_quoteScroll = m_quoteCursor;
+                } else if (m_quoteCursor >= m_quoteScroll + listHeight) {
+                    m_quoteScroll = m_quoteCursor - listHeight + 1;
+                }
+            } else {
+                m_quoteScroll = 0;
+            }
+            m_quoteScroll =
+                std::clamp(m_quoteScroll, 0, std::max(0, static_cast<int>(visible.size()) - 1));
+
+            QStringList lines;
+            lines.append(
+                QStringLiteral(" Search: %1    Showing %2 of %3 dialogues    Selected: %4")
+                    .arg(m_quoteFilter.isEmpty() ? QStringLiteral("(none)") : m_quoteFilter)
+                    .arg(visible.size())
+                    .arg(m_allQuotes.size())
+                    .arg(m_selectedQuoteIds.size()));
+            lines.append(
+                m_unknownQuoteIds.isEmpty()
+                    ? QStringLiteral(" Leave all unchecked to use every dialogue; checked "
+                                     "entries restrict the pool.")
+                    : QStringLiteral(" Leave all unchecked to use every dialogue. %1 configured "
+                                     "ID(s) were not found; press c to clear everything.")
+                          .arg(m_unknownQuoteIds.size()));
+            if (visible.isEmpty()) {
+                lines.append(QString());
+                lines.append(
+                    QStringLiteral(" No dialogues match this search. Press / to change it."));
+            } else {
+                const int end = std::min(static_cast<int>(visible.size()),
+                                         m_quoteScroll + listHeight);
+                for (int i = m_quoteScroll; i < end; ++i) {
+                    const Quote &quote = m_allQuotes.at(visible.at(i));
+                    const bool checked =
+                        m_selectedQuoteIds.contains(quoteIdKey(quote.sourceId));
+                    lines.append(QStringLiteral(" %1 #%2 %3: %4")
+                                     .arg(toggleLabel(checked),
+                                          quote.sourceId,
+                                          quote.speaker,
+                                          quote.text.simplified()));
+                }
+            }
+
+            for (int i = 0; i < std::min<int>(lines.size(), contentHeight); ++i) {
+                const bool selected =
+                    i >= 2 && !visible.isEmpty() && i - 2 + m_quoteScroll == m_quoteCursor;
+                screen += QStringLiteral("\x1b[%1;1H").arg(contentTop + i).toUtf8();
+                if (selected) {
+                    screen += QByteArrayLiteral("\x1b[7m");
+                }
+                screen += fitLine(lines.at(i), m_cols).toUtf8();
+                screen += QByteArrayLiteral("\x1b[0m\x1b[K");
+            }
+            return;
+        }
+
         const QStringList previewLines = buildPreviewLines(m_cols - 4);
         m_previewScroll = std::clamp(
             m_previewScroll, 0, std::max(0, static_cast<int>(previewLines.size()) - 1));
@@ -1193,17 +1465,18 @@ private:
     {
         QStringList lines;
         const QDate today = QDate::currentDate();
-        const QDate logicalDate =
-            logicalDateFor(QDateTime::currentDateTime(),
-                           m_config.wallpaper.changeTimeSeconds);
+        const PeriodInfo period = periodFor(QDateTime::currentDateTime(),
+                                            m_config.wallpaper.changeTimeSeconds,
+                                            m_config.wallpaper.intervalMinutes);
 
-        const QList<Quote> eligible = filterQuotes(m_allQuotes, m_config.speakers, nullptr);
+        const QList<Quote> eligible =
+            filterQuotes(m_allQuotes, m_config.speakers, m_config.quoteIds);
         if (eligible.isEmpty()) {
             const QStringList warning = wrapLine(
                 QStringLiteral(
-                    "No quotes match the selected speaker whitelist. The wallpaper will not "
-                    "save or start until at least one speaker with available quotes is selected, "
-                    "or all speakers are allowed."),
+                    "No dialogues match the selected speakers and quote selection. The "
+                    "wallpaper will not save or start until at least one matching dialogue "
+                    "is eligible."),
                 width);
             lines.append(QStringLiteral("WARNING"));
             for (const QString &part : warning) {
@@ -1211,9 +1484,11 @@ private:
             }
             lines.append(QString());
         } else {
-            const Quote quote = pickQuote(eligible, logicalDate);
-            lines.append(QStringLiteral("Logical date: %1 (today: %2)")
-                             .arg(logicalDate.toString(Qt::ISODate), today.toString(Qt::ISODate)));
+            const Quote quote = pickQuote(eligible, period.key, period.ordinal);
+            lines.append(
+                QStringLiteral("Period start: %1 (today: %2)")
+                    .arg(period.start.toString(QStringLiteral("yyyy-MM-dd HH:mm")),
+                         today.toString(Qt::ISODate)));
             lines.append(QString());
             for (const QString &part : wrapLine(quote.text, width)) {
                 lines.append(QStringLiteral("\"%1\"").arg(part));
@@ -1222,8 +1497,11 @@ private:
             lines.append(QString());
         }
 
-        const BackgroundResolution background =
-            resolveBackground(m_config.wallpaper.background, m_configDir, logicalDate);
+        const BackgroundResolution background = resolveBackground(
+            m_config.wallpaper.background,
+            m_configDir,
+            period.key,
+            period.backgroundOrdinal);
         lines.append(QStringLiteral("Background: %1")
                          .arg(background.path.isEmpty()
                                   ? QStringLiteral("Built-in backdrop")
@@ -1237,9 +1515,16 @@ private:
                          .arg(m_config.speakers.isEmpty()
                                   ? QStringLiteral("All speakers")
                                   : m_config.speakers.join(QStringLiteral(", "))));
-        lines.append(QStringLiteral("Eligible quotes: %1").arg(eligible.size()));
-        lines.append(QStringLiteral("Change time: %1 (local)")
-                         .arg(formatChangeTime(m_config.wallpaper.changeTimeSeconds)));
+        lines.append(QStringLiteral("Quote selection: %1")
+                         .arg(m_config.quoteIds.isEmpty()
+                                  ? QStringLiteral("All dialogues")
+                                  : QStringLiteral("%1 selected dialogue(s)")
+                                        .arg(m_config.quoteIds.size())));
+        lines.append(QStringLiteral("Eligible dialogues: %1").arg(eligible.size()));
+        lines.append(
+            QStringLiteral("Schedule: %1")
+                .arg(scheduleSummary(m_config.wallpaper.changeTimeSeconds,
+                                     m_config.wallpaper.intervalMinutes)));
         lines.append(QStringLiteral("Monitors: %1")
                          .arg(m_config.wallpaper.monitors.isEmpty()
                                   ? QStringLiteral("All connected monitors")
@@ -1280,16 +1565,19 @@ private:
         case Tab::Appearance:
             if (m_tab == Tab::Appearance) {
                 return QStringLiteral(
-                    " ↑↓ select  Enter edit  ←→ adjust  Tab tabs  1-4 jump  s save  q quit");
+                    " ↑↓ select  Enter edit  ←→ adjust  Tab tabs  1-5 jump  s save  q quit");
             }
             return QStringLiteral(
-                " ↑↓ select  Enter edit  Tab tabs  1-4 jump  s save  q quit");
+                " ↑↓ select  Enter edit  Tab tabs  1-5 jump  s save  q quit");
         case Tab::Speakers:
             return QStringLiteral(
                 " ↑↓ move  Space toggle  / filter  a all  c clear  PgUp/PgDn  s save  q quit");
+        case Tab::Quotes:
+            return QStringLiteral(
+                " ↑↓ move  Space toggle  / search  a all  c clear  s save  q quit");
         case Tab::Preview:
             return QStringLiteral(
-                " ↑↓ scroll  PgUp/PgDn  Tab tabs  1-4 jump  s save  q quit");
+                " ↑↓ scroll  PgUp/PgDn  Tab tabs  1-5 jump  s save  q quit");
         }
         return {};
     }
@@ -1391,6 +1679,12 @@ private:
     int m_filteredCursor = 0;
     int m_filteredScroll = 0;
     QString m_filter;
+    QSet<QString> m_selectedQuoteIds;
+    QStringList m_unknownQuoteIds;
+    QList<int> m_filteredQuoteIndices;
+    int m_quoteCursor = 0;
+    int m_quoteScroll = 0;
+    QString m_quoteFilter;
     EditState m_edit;
     bool m_modified = false;
     bool m_quitArmed = false;

@@ -141,6 +141,16 @@ bool parseWallpaper(const QJsonObject &root, WallpaperSettings *settings, QStrin
         }
         result.changeTimeSeconds = *seconds;
     }
+    if (object.contains(QStringLiteral("interval_minutes"))
+        && !readInteger(object,
+                        QStringLiteral("interval_minutes"),
+                        QStringLiteral("wallpaper.interval_minutes"),
+                        0,
+                        kMaximumIntervalMinutes,
+                        &result.intervalMinutes,
+                        error)) {
+        return false;
+    }
 
     if (object.contains(QStringLiteral("background"))
         && !readString(object,
@@ -284,6 +294,14 @@ bool parseConfigJson(const QByteArray &data, AppConfig *config, QString *error)
                            error)) {
         return false;
     }
+    if (root.contains(QStringLiteral("quote_ids"))
+        && !readStringList(root,
+                           QStringLiteral("quote_ids"),
+                           QStringLiteral("quote_ids"),
+                           &result.quoteIds,
+                           error)) {
+        return false;
+    }
 
     if (!parseWallpaper(root, &result.wallpaper, error)) {
         return false;
@@ -316,6 +334,10 @@ QJsonObject configToJson(const AppConfig &config)
     for (const QString &speaker : config.speakers) {
         speakers.append(speaker);
     }
+    QJsonArray quoteIds;
+    for (const QString &quoteId : config.quoteIds) {
+        quoteIds.append(quoteId);
+    }
 
     QJsonArray monitors;
     for (const QString &monitor : config.wallpaper.monitors) {
@@ -330,6 +352,7 @@ QJsonObject configToJson(const AppConfig &config)
     QJsonObject wallpaper;
     wallpaper.insert(QStringLiteral("change_time"),
                      formatChangeTime(config.wallpaper.changeTimeSeconds));
+    wallpaper.insert(QStringLiteral("interval_minutes"), config.wallpaper.intervalMinutes);
     wallpaper.insert(QStringLiteral("background"), config.wallpaper.background);
     wallpaper.insert(QStringLiteral("monitors"), monitors);
     wallpaper.insert(QStringLiteral("overlay_opacity"), config.wallpaper.overlayOpacity);
@@ -342,6 +365,7 @@ QJsonObject configToJson(const AppConfig &config)
 
     QJsonObject root;
     root.insert(QStringLiteral("speakers"), speakers);
+    root.insert(QStringLiteral("quote_ids"), quoteIds);
     root.insert(QStringLiteral("wallpaper"), wallpaper);
     return root;
 }

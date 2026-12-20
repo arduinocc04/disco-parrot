@@ -1,7 +1,9 @@
 {
   "speakers": [],
+  "quote_ids": [],
   "wallpaper": {
     "change_time": "00:00",
+    "interval_minutes": 0,
     "background": "~/Documents/GitHub/dotfiles/wallpapers",
     "monitors": [],
     "overlay_opacity": 0.62,

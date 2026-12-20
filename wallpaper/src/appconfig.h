@@ -16,6 +16,7 @@ enum class TextAlignment {
 
 struct WallpaperSettings {
     int changeTimeSeconds = 0;
+    int intervalMinutes = 0;
     QString background;
     QStringList monitors;
     double overlayOpacity = 0.62;
@@ -30,6 +31,7 @@ struct WallpaperSettings {
 
 struct AppConfig {
     QStringList speakers;
+    QStringList quoteIds;
     WallpaperSettings wallpaper;
 };
 

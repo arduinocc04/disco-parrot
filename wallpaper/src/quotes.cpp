@@ -31,25 +31,6 @@ QString stripWrappingQuotes(QString text)
     return text;
 }
 
-bool parseNonNegativeInt(const QString &value, int *out)
-{
-    if (value.isEmpty()) {
-        return false;
-    }
-    for (const QChar character : value) {
-        if (!character.isDigit()) {
-            return false;
-        }
-    }
-    bool ok = false;
-    const int parsed = value.toInt(&ok);
-    if (!ok || parsed < 0) {
-        return false;
-    }
-    *out = parsed;
-    return true;
-}
-
 QString speakerAlias(const QString &actor)
 {
     static const QHash<QString, QString> aliases = {
@@ -88,22 +69,18 @@ QString joinQuoteSegments(const QStringList &segments)
     return result;
 }
 
-int indexForDate(int count, const QDate &date)
+int indexForPeriod(int count, const QString &period, qint64 ordinal)
 {
     if (count <= 1) {
         return 0;
     }
-    const QString period = date.toString(Qt::ISODate);
     const QByteArray digest = QCryptographicHash::hash(period.toUtf8(), QCryptographicHash::Sha256);
     quint64 value = 0;
     for (int i = 0; i < 8; ++i) {
         value = (value << 8) | static_cast<quint8>(digest.at(i));
     }
-    // Match Python's date.toordinal() parity so the notifier and wallpaper
-    // choose the same quote. QDate's Julian day differs by an odd constant.
-    const qint64 pythonOrdinal = date.toJulianDay() - 1721425;
     const int split = count / 2;
-    if (pythonOrdinal % 2 == 0) {
+    if (((ordinal % 2) + 2) % 2 == 0) {
         return static_cast<int>(value % static_cast<quint64>(split));
     }
     return split + static_cast<int>(value % static_cast<quint64>(count - split));
@@ -113,6 +90,16 @@ int indexForDate(int count, const QDate &date)
 
 QString extractQuoteText(const QString &raw)
 {
+    static const QRegularExpression dashPattern(QStringLiteral("(?<=\\s)--+(?=\\s)"));
+    static const QRegularExpression spaces(QStringLiteral("[ \\t]+"));
+    static const QRegularExpression newlineSpaces(QStringLiteral(" *\\n *"));
+    static const QRegularExpression quotedPattern(QStringLiteral("\"([^\"]*)\""),
+                                                   QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression spaceBeforePunctuation(
+        QStringLiteral("\\s+([,.!?;:])"));
+    static const QRegularExpression punctuationAfterExclamation(
+        QStringLiteral("([!?])\\."));
+
     const QString emDash = QStringLiteral("—");
     QString text = raw;
     text.replace(QChar(0x00a0), QLatin1Char(' '));
@@ -120,15 +107,13 @@ QString extractQuoteText(const QString &raw)
     text.replace(QChar(0x2018), QLatin1Char('\''));
     text.replace(QChar(0x201c), QLatin1Char('"'));
     text.replace(QChar(0x201d), QLatin1Char('"'));
-    text.replace(QRegularExpression(QStringLiteral("(?<=\\s)--+(?=\\s)")), emDash);
+    text.replace(dashPattern, emDash);
     text.replace(QStringLiteral("--"), emDash);
     text.remove(QLatin1Char('*'));
-    text.replace(QRegularExpression(QStringLiteral("[ \\t]+")), QStringLiteral(" "));
-    text.replace(QRegularExpression(QStringLiteral(" *\\n *")), QStringLiteral("\n"));
+    text.replace(spaces, QStringLiteral(" "));
+    text.replace(newlineSpaces, QStringLiteral("\n"));
     text = text.trimmed();
 
-    const QRegularExpression quotedPattern(QStringLiteral("\"([^\"]*)\""),
-                                            QRegularExpression::DotMatchesEverythingOption);
     QStringList segments;
     QRegularExpressionMatchIterator iterator = quotedPattern.globalMatch(text);
     while (iterator.hasNext()) {
@@ -142,67 +127,14 @@ QString extractQuoteText(const QString &raw)
     }
 
     text = stripWrappingQuotes(text);
-    text.replace(QRegularExpression(QStringLiteral("\\s+([,.!?;:])")), QStringLiteral("\\1"));
-    text.replace(QRegularExpression(QStringLiteral("([!?])\\.")), QStringLiteral("\\1"));
-    text.replace(QRegularExpression(QStringLiteral("[ \\t]+")), QStringLiteral(" "));
-    text.replace(QRegularExpression(QStringLiteral(" *\\n *")), QStringLiteral("\n"));
+    text.replace(spaceBeforePunctuation, QStringLiteral("\\1"));
+    text.replace(punctuationAfterExclamation, QStringLiteral("\\1"));
+    text.replace(spaces, QStringLiteral(" "));
+    text.replace(newlineSpaces, QStringLiteral("\n"));
     return text.trimmed();
 }
 
-bool loadQuoteIds(const QString &path, QList<DialogueId> *ids, QString *error)
-{
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        *error = QStringLiteral("%1: cannot read dialogue ids: %2").arg(path, file.errorString());
-        return false;
-    }
-
-    QList<DialogueId> result;
-    QSet<quint64> seen;
-    qsizetype lineNumber = 0;
-    while (!file.atEnd()) {
-        ++lineNumber;
-        const QString line = QString::fromUtf8(file.readLine()).trimmed();
-        if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) {
-            continue;
-        }
-
-        QString value = line;
-        if (value.startsWith(QStringLiteral("elysia:"))) {
-            value.remove(0, 7);
-        }
-        const QStringList parts = value.split(QLatin1Char(':'), Qt::KeepEmptyParts);
-        int conversationId = 0;
-        int dialogueId = 0;
-        if (parts.size() != 2 || !parseNonNegativeInt(parts.at(0), &conversationId)
-            || !parseNonNegativeInt(parts.at(1), &dialogueId)) {
-            *error = QStringLiteral("%1:%2: expected conversation:dialogue id, got %3")
-                         .arg(path)
-                         .arg(lineNumber)
-                         .arg(line);
-            return false;
-        }
-
-        const quint64 key = (static_cast<quint64>(static_cast<quint32>(conversationId)) << 32)
-                            | static_cast<quint32>(dialogueId);
-        if (!seen.contains(key)) {
-            seen.insert(key);
-            result.append(qMakePair(conversationId, dialogueId));
-        }
-    }
-
-    if (result.isEmpty()) {
-        *error = QStringLiteral("%1: no dialogue ids listed").arg(path);
-        return false;
-    }
-    *ids = result;
-    return true;
-}
-
-bool loadQuotes(const QString &dbPath,
-                const QString &idsPath,
-                QList<Quote> *quotes,
-                QString *error)
+bool loadQuotes(const QString &dbPath, QList<Quote> *quotes, QString *error)
 {
     if (!QFile::exists(dbPath)) {
         *error = QStringLiteral("%1: Elysia dialogue database not found; %2")
@@ -210,10 +142,6 @@ bool loadQuotes(const QString &dbPath,
         return false;
     }
 
-    QList<DialogueId> ids;
-    if (!loadQuoteIds(idsPath, &ids, error)) {
-        return false;
-    }
     if (!QSqlDatabase::isDriverAvailable(QStringLiteral("QSQLITE"))) {
         *error = QStringLiteral("Qt SQLite driver (QSQLITE) is not available");
         return false;
@@ -235,44 +163,39 @@ bool loadQuotes(const QString &dbPath,
                          .arg(dbPath, database.lastError().text());
         } else {
             ok = true;
-            for (const DialogueId &id : ids) {
-                QSqlQuery query(database);
-                query.prepare(QStringLiteral(
-                    "SELECT a.name, d.dialoguetext "
+            QSqlQuery query(database);
+            if (!query.exec(QStringLiteral(
+                    "SELECT d.conversationid, d.id, a.name, d.dialoguetext "
                     "FROM dentries d "
                     "JOIN actors a ON a.id = d.actor "
-                    "WHERE d.conversationid = ? AND d.id = ?"));
-                query.addBindValue(id.first);
-                query.addBindValue(id.second);
-                if (!query.exec()) {
-                    detail = QStringLiteral("%1: database query failed: %2")
-                                 .arg(dbPath, query.lastError().text());
-                    ok = false;
-                    break;
+                    "WHERE d.dialoguetext IS NOT NULL "
+                    "AND d.dialoguetext != '0' "
+                    "AND TRIM(d.dialoguetext) != '' "
+                    "ORDER BY d.conversationid, d.id"))) {
+                detail = QStringLiteral("%1: database query failed: %2")
+                             .arg(dbPath, query.lastError().text());
+                ok = false;
+            } else {
+                QSet<QString> seen;
+                while (query.next()) {
+                    const QString text = extractQuoteText(query.value(3).toString());
+                    if (text.isEmpty()) {
+                        continue;
+                    }
+                    const QString speaker = speakerAlias(query.value(2).toString());
+                    const QString dedupeKey = speaker + QChar(0x1f) + text;
+                    if (seen.contains(dedupeKey)) {
+                        continue;
+                    }
+                    seen.insert(dedupeKey);
+                    result.append({
+                        speaker,
+                        text,
+                        QStringLiteral("%1:%2")
+                            .arg(query.value(0).toInt())
+                            .arg(query.value(1).toInt()),
+                    });
                 }
-                if (!query.next()) {
-                    detail = QStringLiteral("%1: dialogue %2:%3 not found in %4")
-                                 .arg(idsPath)
-                                 .arg(id.first)
-                                 .arg(id.second)
-                                 .arg(dbPath);
-                    ok = false;
-                    break;
-                }
-
-                const Quote quote{
-                    speakerAlias(query.value(0).toString()),
-                    extractQuoteText(query.value(1).toString()),
-                };
-                if (quote.text.isEmpty()) {
-                    detail = QStringLiteral("%1: dialogue %2:%3 has no text")
-                                 .arg(idsPath)
-                                 .arg(id.first)
-                                 .arg(id.second);
-                    ok = false;
-                    break;
-                }
-                result.append(quote);
             }
             database.close();
         }
@@ -284,11 +207,20 @@ bool loadQuotes(const QString &dbPath,
         return false;
     }
     if (result.isEmpty()) {
-        *error = QStringLiteral("%1: no quotes loaded").arg(idsPath);
+        *error = QStringLiteral("%1: no quotes loaded").arg(dbPath);
         return false;
     }
     *quotes = result;
     return true;
+}
+
+QString quoteIdKey(const QString &id)
+{
+    QString key = id.trimmed();
+    if (key.startsWith(QStringLiteral("elysia:"))) {
+        key.remove(0, 7);
+    }
+    return key;
 }
 
 QString speakerKey(const QString &name)
@@ -298,7 +230,9 @@ QString speakerKey(const QString &name)
 
 QList<Quote> filterQuotes(const QList<Quote> &quotes,
                           const QStringList &allowedSpeakers,
-                          QStringList *unmatched)
+                          const QStringList &allowedQuoteIds,
+                          QStringList *unmatchedSpeakers,
+                          QStringList *unmatchedQuoteIds)
 {
     QSet<QString> allowed;
     for (const QString &name : allowedSpeakers) {
@@ -307,30 +241,61 @@ QList<Quote> filterQuotes(const QList<Quote> &quotes,
             allowed.insert(key);
         }
     }
-    if (unmatched) {
-        unmatched->clear();
+    if (unmatchedSpeakers) {
+        unmatchedSpeakers->clear();
     }
-    if (allowed.isEmpty()) {
-        return quotes;
-    }
-
-    QSet<QString> available;
-    for (const Quote &quote : quotes) {
-        available.insert(speakerKey(quote.speaker));
-    }
-
-    if (unmatched) {
+    if (!allowed.isEmpty() && unmatchedSpeakers) {
+        QSet<QString> availableSpeakers;
+        for (const Quote &quote : quotes) {
+            availableSpeakers.insert(speakerKey(quote.speaker));
+        }
         for (const QString &name : allowedSpeakers) {
             const QString key = speakerKey(name);
-            if (!key.isEmpty() && !available.contains(key) && !unmatched->contains(name)) {
-                unmatched->append(name);
+            if (!key.isEmpty() && !availableSpeakers.contains(key)
+                && !unmatchedSpeakers->contains(name)) {
+                unmatchedSpeakers->append(name);
             }
         }
     }
 
+    QSet<QString> allowedIds;
+    for (const QString &id : allowedQuoteIds) {
+        const QString key = quoteIdKey(id);
+        if (!key.isEmpty()) {
+            allowedIds.insert(key);
+        }
+    }
+    if (unmatchedQuoteIds) {
+        unmatchedQuoteIds->clear();
+    }
+    if (!allowedIds.isEmpty() && unmatchedQuoteIds) {
+        QSet<QString> availableIds;
+        for (const Quote &quote : quotes) {
+            availableIds.insert(quoteIdKey(quote.sourceId));
+        }
+        for (const QString &id : allowedQuoteIds) {
+            const QString key = quoteIdKey(id);
+            if (!key.isEmpty() && !availableIds.contains(key)
+                && !unmatchedQuoteIds->contains(id)) {
+                unmatchedQuoteIds->append(id);
+            }
+        }
+    }
+
+    if (allowed.isEmpty() && allowedIds.isEmpty()) {
+        return quotes;
+    }
+
     QList<Quote> selected;
     for (const Quote &quote : quotes) {
-        if (allowed.contains(speakerKey(quote.speaker))) {
+        const bool speakerMatches = allowed.isEmpty()
+                                    || allowed.contains(speakerKey(quote.speaker));
+        if (!speakerMatches) {
+            continue;
+        }
+        const bool idMatches = allowedIds.isEmpty()
+                               || allowedIds.contains(quoteIdKey(quote.sourceId));
+        if (idMatches) {
             selected.append(quote);
         }
     }
@@ -340,8 +305,17 @@ QList<Quote> filterQuotes(const QList<Quote> &quotes,
 Quote pickQuote(const QList<Quote> &quotes, const QDate &date)
 {
     Q_ASSERT(!quotes.isEmpty());
-    const int count = static_cast<int>(quotes.size());
-    return quotes.at(indexForDate(count, date));
+    // Match Python's date.toordinal() parity. QDate's Julian day differs by an
+    // odd constant.
+    return pickQuote(quotes,
+                     date.toString(Qt::ISODate),
+                     date.toJulianDay() - 1721425);
+}
+
+Quote pickQuote(const QList<Quote> &quotes, const QString &periodKey, qint64 ordinal)
+{
+    Q_ASSERT(!quotes.isEmpty());
+    return quotes.at(indexForPeriod(static_cast<int>(quotes.size()), periodKey, ordinal));
 }
 
 int nextQuoteIndex(const QList<Quote> &quotes, const Quote &currentQuote)

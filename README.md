@@ -3,13 +3,14 @@
 A daily Disco Elysium quote for your desktop, in two forms:
 
 - `wallpaper/` — a native Wayland wallpaper built with Qt 6 and LayerShellQt
-  that draws curated quotes on a configurable background and rotates them
+  that draws quotes on a configurable background and rotates them
   every day at a configurable local time.
 - `disco-parrot` — a Python CLI that prints the same daily quote or delivers
   it as a desktop notification.
 
-Both use the same curated dialogue ids in `quote_ids.txt`, the same Elysia
-SQLite database, and the same speaker whitelist in `config.json`.
+Both read dialogues directly from the Elysia SQLite database and share the
+speaker and quote filters in `config.json`. An empty quote selection uses
+every eligible dialogue; users can curate their own list in the GUI or TUI.
 
 ## Native Wayland wallpaper (Qt 6)
 
@@ -39,9 +40,9 @@ qmake6 -o wallpaper/build/Makefile wallpaper/disco-parrot-wallpaper.pro
 make -C wallpaper/build -j"$(nproc)"
 ```
 
-The default config, quote-id list, and database paths are compiled from the
-repository root, so the binary can be launched from any directory. Use
-`--config FILE`, `--ids FILE`, or `--db FILE` to override them.
+The default config and database paths are compiled from the repository root,
+so the binary can be launched from any directory. Use `--config FILE` or
+`--db FILE` to override them.
 
 ### Run
 
@@ -126,18 +127,26 @@ press **Save**. Canceling leaves the file unchanged. It provides:
 
 - Background file or directory picker, with a button to clear back to the
   built-in backdrop
-- Local change time and connected-monitor selection
+- Daily local cutover time or fixed interval schedule, plus
+  connected-monitor selection
 - Overlay slider, font selectors, quote and speaker font sizes, color pickers,
   and alignment selection
 - Searchable speaker checklist with quote counts and select-all/allow-all
   actions
+- Searchable **Quotes** tab over every SQLite dialogue, with checkboxes for
+  curating a specific quote pool, select/clear-visible actions, and a
+  count of matched, total, and selected dialogues
 - Live rendered preview that updates as settings change and uses the current
-  date, speaker whitelist, background, and appearance settings
+  date, speaker whitelist, quote selection, background, and appearance
+  settings
+- **Next quote** button beside the preview that cycles through currently
+  eligible dialogues without changing the saved configuration; appearance
+  edits keep the quote you are previewing when it remains eligible
 
 The GUI can be opened while the daemon is running or stopped. A running
 daemon notices the saved `config.json` and applies it without a restart.
-Saving is blocked if the selected speakers leave no eligible quotes. Use
-`--config FILE`, `--ids FILE`, or `--db FILE` to edit or preview against
+Saving is blocked if the speaker and quote filters leave no eligible
+dialogues. Use `--config FILE` or `--db FILE` to edit or preview against
 different files.
 
 ### Configure in the terminal (TUI)
@@ -149,29 +158,34 @@ Open the full-screen terminal configurator:
 ```
 
 The TUI edits the same `config.json` and uses the same validation and atomic
-save behavior as the GUI. It provides four tabs:
+save behavior as the GUI. It provides five tabs:
 
-- **General** — background path, local change time, and comma-separated
-  monitor names
+- **General** — background path, Daily/Fixed interval schedule mode, local
+  cutover time, interval in minutes, and comma-separated monitor names
 - **Appearance** — overlay, quote and speaker fonts and sizes, colors, and
   alignment
 - **Speakers** — searchable checklist with quote counts, select-all, and
   clear-all actions
+- **Quotes** — searchable checklist over every dialogue from SQLite, showing
+  each quote's `conversation:dialogue` ID, speaker, and text
 - **Preview** — a scrollable summary of the selected logical date, quote,
-  background choice, eligible quote count, and current appearance settings
+  background choice, selected quote count, eligible dialogue count, and
+  current appearance settings
 
-Use `Tab`, `Shift-Tab`, or `1`–`4` to switch tabs. `↑`/`↓` moves the
+Use `Tab`, `Shift-Tab`, or `1`–`5` to switch tabs. `↑`/`↓` moves the
 selection, `Enter` edits or activates, `Space` toggles speaker checkboxes,
 `←`/`→` adjusts appearance values, and `s` or `Ctrl-S` saves. Pressing `q`
 while there are unsaved changes asks for confirmation before discarding them;
 `Esc` cancels an edit or a pending quit. For speaker filtering, press `/` and
 type a name; `a` selects all speakers and `c` clears the selection (an empty
-selection allows every speaker).
+selection allows every speaker). The Quotes tab uses the same keys: `/`
+searches by text, speaker, or dialogue ID, `Space` toggles the current quote,
+`a` selects all filtered dialogues, and `c` clears the entire quote selection.
 
 The TUI requires an interactive terminal and exits with an error when stdin
 or stdout is redirected. Like the GUI, it can be opened while the daemon is
 running or stopped, and a running daemon reloads the saved file automatically.
-Use `--config FILE`, `--ids FILE`, or `--db FILE` to target different files.
+Use `--config FILE` or `--db FILE` to target different files.
 
 ### Preview one wallpaper
 
@@ -197,8 +211,10 @@ backdrop.
 ```json
 {
   "speakers": ["Shivers", "Inland Empire", "Volition"],
+  "quote_ids": ["778:11", "572:19"],
   "wallpaper": {
     "change_time": "09:00",
+    "interval_minutes": 0,
     "background": "~/Documents/GitHub/dotfiles/wallpapers",
     "monitors": [],
     "overlay_opacity": 0.62,
@@ -218,7 +234,9 @@ backdrop.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `speakers` | `[]` | Shared speaker whitelist. An empty list allows every speaker. |
-| `wallpaper.change_time` | `"00:00"` | Local 24-hour `HH:MM` time when the quote and background change. |
+| `quote_ids` | `[]` | Optional user-curated `conversation:dialogue` IDs. Empty allows every dialogue after speaker filtering; non-empty restricts the pool to those IDs. Manage this list in the GUI or TUI **Quotes** tab, or edit it directly. |
+| `wallpaper.change_time` | `"00:00"` | Local 24-hour `HH:MM` cutover used in daily mode (`interval_minutes` is `0`). |
+| `wallpaper.interval_minutes` | `0` | Schedule mode. `0` rotates once daily at `change_time`. A positive value from `1` to `525600` rotates every N minutes, aligned to Unix epoch boundaries (for example `60` at the top of each hour and `5` on five-minute boundaries). |
 | `wallpaper.background` | `""` | Empty uses the built-in backdrop. Otherwise an image file or directory. `~` and paths relative to `config.json` are supported. A directory selects a supported image deterministically for each logical day and never repeats the same background two days in a row. |
 | `wallpaper.monitors` | `[]` | Empty draws on every monitor. Otherwise a list of output names, matched case-insensitively (for example `["eDP-1"]`; see `hyprctl monitors`). |
 | `wallpaper.overlay_opacity` | `0.62` | Black overlay strength over the background, from `0.0` to `1.0`. |
@@ -231,22 +249,36 @@ backdrop.
 | `wallpaper.alignment` | `"center"` | Text alignment: `"left"`, `"center"`, or `"right"`. |
 
 The program watches `config.json`. Saving a valid change applies it without
-a restart, including speakers, cutover time, monitors, background, and
-rendering settings. Invalid JSON or invalid values are logged and the last
-valid configuration stays active.
+a restart, including speakers, quote selection, cutover time, monitors,
+background, and rendering settings. Invalid JSON or invalid values are logged
+and the last valid configuration stays active. Unknown quote IDs are reported
+as warnings.
 
-### Daily rotation
+### Rotation schedule
 
-The wallpaper calculates a logical date from the local clock:
+The wallpaper supports two schedule modes:
 
-- At or after `change_time`, the logical date is today.
-- Before `change_time`, the logical date is yesterday.
+- **Daily at a local time** (`"interval_minutes": 0`): at or after
+  `change_time`, the logical date is today; before `change_time`, it is
+  yesterday. A daily cutover at `09:00` therefore changes at 09:00 local time.
+- **Fixed interval** (`"interval_minutes"` greater than `0`): the active
+  period is `floor(Unix time / interval)`, so intervals are aligned to epoch
+  boundaries. `60` changes at the top of each hour; `5` changes on each
+  five-minute boundary; `90` changes every 90 minutes. Any whole number from
+  1 to 525600 minutes is accepted.
 
-That logical date selects both the quote and (when `background` is a
-directory) the background image. With `"change_time": "09:00"`, the quote is
-stable under the same logical date and changes at 09:00. The service checks
-the clock at most every 30 seconds, so it also catches up promptly after
-suspend/resume, and it does not need a separate systemd timer.
+The active period selects both the quote and (when `background` is a
+directory) the background image. A `next` override remains active only within
+that period; for a five-minute schedule it is cleared automatically at the
+next five-minute boundary. The service checks the clock at most every 30
+seconds, wakes precisely for nearby boundaries, catches up promptly after
+suspend/resume, and does not need a separate systemd timer.
+
+The GUI **General** tab offers a Daily/Fixed interval selector and an interval
+value plus minutes/hours/days unit selector. The TUI **General** tab toggles
+the mode on the Schedule row and edits the interval as any number of minutes.
+Both show a human-readable summary such as `every 5 minutes` or
+`every 1 hour 30 minutes`.
 
 If a configured background is missing or unreadable, the program logs a
 warning and uses the built-in backdrop. If a configured monitor is not
@@ -260,33 +292,40 @@ notifier choose the same quote for the same logical date.
 ```sh
 ./disco-parrot quote                   # print today's quote
 ./disco-parrot notify                  # show today's quote as a notification
-./disco-parrot notify --hourly         # rotate every hour instead of every day
+./disco-parrot notify --hourly         # override the configured schedule with hourly periods
 ./disco-parrot quote --at 2026-12-19   # preview the quote for a given date
 ./disco-parrot speakers                # list available speakers and quote counts
 ```
 
 The notification is sent with `notify-send`, using the speaker as the title
-and the quote as the body.
+and the quote as the body. Without `--hourly`, the Python CLI follows the
+configured daily cutover or fixed interval, so it matches the wallpaper for
+the same period. The systemd timer controls *when notifications are sent*;
+set its `OnCalendar=` schedule separately if you notify more often than daily.
 
-### Speaker whitelist
+### Quote and speaker filters
 
-Edit `speakers` in `config.json` to restrict quotes for both the wallpaper and
-the notification CLI:
+Edit `speakers` and `quote_ids` in `config.json` to restrict quotes for both
+the wallpaper and the notification CLI:
 
 ```json
 {
-  "speakers": ["Volition", "Inland Empire", "Kim Kitsuragi"]
+  "speakers": ["Volition", "Inland Empire", "Kim Kitsuragi"],
+  "quote_ids": []
 }
 ```
 
-- An empty list allows all speakers.
+- An empty `speakers` list allows all speakers.
+- An empty `quote_ids` list allows all dialogues that pass the speaker filter.
+- A non-empty `quote_ids` list restricts the pool to those
+  `conversation:dialogue` IDs. The `elysia:` prefix is accepted.
 - Matching is case-insensitive and ignores extra whitespace.
 - Run `./disco-parrot speakers` to list every speaker and its quote count;
   selected speakers are marked with `*`.
 - Pass `--config FILE` to `quote`, `notify`, or `speakers` to use a different
-  config file. The rest of the JSON file is ignored by the Python CLI.
-- Unknown speaker names produce a warning. If the whitelist matches no quotes
-  at all, the script exits with an error.
+  config file.
+- Unknown speaker names and unknown quote IDs produce warnings. If the
+  resulting eligible pool is empty, the CLI exits with an error.
 
 ### Daily notification (systemd user timer)
 
@@ -315,8 +354,10 @@ To rotate hourly instead of daily, add `--hourly` to `ExecStart` in
 
 ## How the quote is chosen
 
-1. The period key is the logical date (`YYYY-MM-DD`, or `YYYY-MM-DD-HH` with
-   `--hourly`) and is hashed with SHA-256.
+1. The period key is the logical date in daily mode (`YYYY-MM-DD`), the epoch
+   interval index in interval mode (`interval:N:INDEX`), or `YYYY-MM-DD-HH`
+   with the Python CLI's explicit `--hourly` override, and is hashed with
+   SHA-256.
 2. The eligible quotes are split into two halves. Even period ordinals choose
    from the first half and odd period ordinals choose from the second half,
    using the hash to pick an index inside that half. Adjacent periods
@@ -331,18 +372,19 @@ for the wallpaper.
 
 ## Quote data
 
-`quote_ids.txt` lists 297 curated `conversation:dialogue` references from the
-Disco Elysium dialogue database in
-[arda-y/elysia](https://github.com/arda-y/elysia), selected for personal,
-non-commercial use (Disco Elysium © ZA/UM). Both programs read each row's
-speaker and text directly from `sources/elysia/db/DiscoElysium.db`; no quote
-text is copied into this repository. Wrapping quotes, markdown emphasis, and
-inline stage directions are cleaned up at read time.
+Both programs query `dentries` directly from
+`sources/elysia/db/DiscoElysium.db` in
+[arda-y/elysia](https://github.com/arda-y/elysia) for personal,
+non-commercial use (Disco Elysium © ZA/UM). No curated quote file is shipped
+and no quote text is copied into this repository.
 
-Add, remove, or reorder quote ids in `quote_ids.txt` (one `conversation:dialogue`
-id per line; lines starting with `#` are comments), then restart the wallpaper
-or run `./disco-parrot quote` to preview. To add an id without copying text,
-use the helper below.
+The runtime query reads every non-empty dialogue row with an actor, cleans
+wrapping quotes, markdown emphasis, and inline stage directions, then removes
+identical `(speaker, text)` duplicates while preserving the first
+`conversation:dialogue` ID in database order. The current checkout yields
+64,504 unique eligible dialogues. Out of the box every one of them can be
+selected; users narrow the pool with `speakers` and `quote_ids` or by
+checking specific entries in the configurator **Quotes** tab.
 
 ## Source data (git submodules)
 
@@ -359,23 +401,9 @@ git submodule update --init --recursive
 ```
 
 Both programs read `sources/elysia/db/DiscoElysium.db` directly at runtime.
-`tools/quotes_from_sources.py` reads the same checkout to maintain
-`quote_ids.txt`:
-
-```sh
-# Rank candidate lines from the Elysia database (skips quotes already present)
-python3 tools/quotes_from_sources.py extract --speaker Volition --limit 20
-
-# Add a quote id to quote_ids.txt (validates it against the database)
-python3 tools/quotes_from_sources.py add 778:11
-
-# Verify every id resolves to unique, non-empty quote text
-python3 tools/quotes_from_sources.py verify
-```
-
-`verify` exits non-zero if an id is missing or resolves to empty or duplicate
-quote text. To use a different database or id list with the Python CLI, pass
-`--db FILE` or `--ids FILE` to `quote`, `notify`, or `speakers`.
+No separate quote index or exported text file is required. To use another
+compatible SQLite database, pass `--db FILE` to the wallpaper commands or the
+Python CLI.
 
 ## Requirements
 

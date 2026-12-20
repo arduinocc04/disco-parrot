@@ -13,7 +13,7 @@
 namespace disco {
 namespace {
 
-constexpr int kStateVersion = 1;
+constexpr int kStateVersion = 2;
 
 void setWarning(QString *warning, const QString &message)
 {
@@ -26,7 +26,7 @@ void setWarning(QString *warning, const QString &message)
 
 bool QuoteOverride::isValid() const
 {
-    return logicalDate.isValid() && quoteIndex >= 0 && !speaker.isEmpty() && !text.isEmpty();
+    return !periodKey.isEmpty() && quoteIndex >= 0 && !speaker.isEmpty() && !text.isEmpty();
 }
 
 QString defaultStateFilePath()
@@ -83,19 +83,30 @@ bool loadQuoteOverride(const QString &path, QuoteOverride *quoteOverride, QStrin
     }
 
     const QJsonObject object = document.object();
-    if (object.value(QStringLiteral("version")).toInt(-1) != kStateVersion) {
+    const int version = object.value(QStringLiteral("version")).toInt(-1);
+    if (version != 1 && version != kStateVersion) {
         *error = QStringLiteral("%1: unsupported quote state version").arg(path);
         return false;
     }
 
-    const QDate date =
-        QDate::fromString(object.value(QStringLiteral("logical_date")).toString(),
-                          Qt::ISODate);
+    QString periodKey;
+    if (version == 1) {
+        const QString dateText = object.value(QStringLiteral("logical_date")).toString();
+        const QDate date = QDate::fromString(dateText, Qt::ISODate);
+        if (date.isValid()) {
+            periodKey = date.toString(Qt::ISODate);
+        }
+    } else {
+        const QJsonValue periodValue = object.value(QStringLiteral("period_key"));
+        if (periodValue.isString()) {
+            periodKey = periodValue.toString();
+        }
+    }
     const QJsonValue indexValue = object.value(QStringLiteral("quote_index"));
     const int quoteIndex = indexValue.toInt(-1);
     const QJsonValue speakerValue = object.value(QStringLiteral("speaker"));
     const QJsonValue textValue = object.value(QStringLiteral("text"));
-    if (!date.isValid() || !indexValue.isDouble() || quoteIndex < 0
+    if (periodKey.isEmpty() || !indexValue.isDouble() || quoteIndex < 0
         || !speakerValue.isString() || speakerValue.toString().isEmpty()
         || !textValue.isString() || textValue.toString().isEmpty()) {
         *error = QStringLiteral("%1: quote state is missing required fields").arg(path);
@@ -103,7 +114,7 @@ bool loadQuoteOverride(const QString &path, QuoteOverride *quoteOverride, QStrin
     }
 
     *quoteOverride = QuoteOverride{
-        date,
+        periodKey,
         quoteIndex,
         speakerValue.toString(),
         textValue.toString(),
@@ -128,8 +139,7 @@ bool saveQuoteOverride(const QString &path,
 
     QJsonObject object;
     object.insert(QStringLiteral("version"), kStateVersion);
-    object.insert(QStringLiteral("logical_date"),
-                  quoteOverride.logicalDate.toString(Qt::ISODate));
+    object.insert(QStringLiteral("period_key"), quoteOverride.periodKey);
     object.insert(QStringLiteral("quote_index"), quoteOverride.quoteIndex);
     object.insert(QStringLiteral("speaker"), quoteOverride.speaker);
     object.insert(QStringLiteral("text"), quoteOverride.text);
@@ -163,7 +173,8 @@ bool clearQuoteOverride(const QString &path, QString *error)
 
 void selectQuoteWithOverride(const QString &statePath,
                              const QList<Quote> &eligibleQuotes,
-                             const QDate &periodDate,
+                             const QString &periodKey,
+                             qint64 periodOrdinal,
                              QuoteOverride *quoteOverride,
                              Quote *selectedQuote,
                              QString *warning)
@@ -172,7 +183,7 @@ void selectQuoteWithOverride(const QString &statePath,
     Q_ASSERT(quoteOverride);
     Q_ASSERT(selectedQuote);
 
-    if (quoteOverride->isValid() && quoteOverride->logicalDate == periodDate) {
+    if (quoteOverride->isValid() && quoteOverride->periodKey == periodKey) {
         const Quote persistedQuote{quoteOverride->speaker, quoteOverride->text};
         const int index = eligibleQuotes.indexOf(persistedQuote);
         if (index >= 0) {
@@ -202,7 +213,7 @@ void selectQuoteWithOverride(const QString &statePath,
         }
     }
 
-    *selectedQuote = pickQuote(eligibleQuotes, periodDate);
+    *selectedQuote = pickQuote(eligibleQuotes, periodKey, periodOrdinal);
 }
 
 } // namespace disco

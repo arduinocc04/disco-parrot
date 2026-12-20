@@ -2,14 +2,13 @@
 
 #include "quotes.h"
 
-#include <QDate>
 #include <QList>
 #include <QString>
 
 namespace disco {
 
 struct QuoteOverride {
-    QDate logicalDate;
+    QString periodKey;
     int quoteIndex = -1;
     QString speaker;
     QString text;
@@ -28,7 +27,8 @@ bool clearQuoteOverride(const QString &path, QString *error = nullptr);
 
 void selectQuoteWithOverride(const QString &statePath,
                              const QList<Quote> &eligibleQuotes,
-                             const QDate &periodDate,
+                             const QString &periodKey,
+                             qint64 periodOrdinal,
                              QuoteOverride *quoteOverride,
                              Quote *selectedQuote,
                              QString *warning = nullptr);

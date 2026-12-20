@@ -9,6 +9,7 @@
 #include "state.h"
 
 #include <QCoreApplication>
+#include <QComboBox>
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
@@ -19,12 +20,18 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListView>
 #include <QPixmap>
+#include <QPushButton>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTime>
+#include <QTimeEdit>
 #include <QTimeZone>
 #include <QUuid>
 #include <QtTest>
@@ -72,6 +79,11 @@ void createQuoteDatabase(const QString &path)
         QVERIFY(query.exec(QStringLiteral(
             "INSERT INTO dentries VALUES ("
             "2, 1, 2, '\"Mhm,\" she hums. \"There is nothing on Mundi.\"')")));
+        QVERIFY(query.exec(QStringLiteral(
+            "INSERT INTO dentries VALUES ("
+            "1, 2, 1, '\"The road to healing is going to be a long one. Stay the course.\"')")));
+        QVERIFY(query.exec(QStringLiteral(
+            "INSERT INTO dentries VALUES (3, 1, 1, '0')")));
         database.close();
     }
     QSqlDatabase::removeDatabase(connectionName);
@@ -80,9 +92,11 @@ void createQuoteDatabase(const QString &path)
 QList<disco::Quote> sampleQuotes()
 {
     return {
-        {QStringLiteral("Volition"), QStringLiteral("Stay the course.")},
-        {QStringLiteral("Inland Empire"), QStringLiteral("The city speaks.")},
-        {QStringLiteral("Klaasje"), QStringLiteral("Nothing on Mundi.")},
+        {QStringLiteral("Volition"), QStringLiteral("Stay the course."), QStringLiteral("1:1")},
+        {QStringLiteral("Inland Empire"),
+         QStringLiteral("The city speaks."),
+         QStringLiteral("2:1")},
+        {QStringLiteral("Klaasje"), QStringLiteral("Nothing on Mundi."), QStringLiteral("3:1")},
     };
 }
 
@@ -154,14 +168,15 @@ private slots:
     void changeTimeParsesAndFormats();
     void logicalDateHonorsCutoverTime();
     void nextChangeAndDelayHonorCutoverTime();
+    void scheduleFormattingAndSummary();
+    void intervalScheduleUsesEpochBoundaries();
 
     void quoteTextExtractionMatchesPythonBehavior_data();
     void quoteTextExtractionMatchesPythonBehavior();
-    void quoteIdsSkipCommentsAndDuplicates();
-    void quoteIdsRejectInvalidLines();
     void quotesLoadFromDatabaseWithSpeakerAliases();
-    void quotesReportMissingDatabaseAndId();
+    void quotesReportMissingDatabase();
     void speakerFilteringIsCaseInsensitive();
+    void quoteIdFilteringAndUnknownIds();
     void dailyPickIsDeterministicAndNeverRepeatsBackToBack();
     void nextQuoteIndexAdvancesAndWraps();
     void projectQuotesMatchThePythonPicker();
@@ -182,6 +197,8 @@ private slots:
     void controlServerReportsHandlerErrors();
     void controlServerRejectsSecondInstance();
     void nextRequestFailsWithoutRunningService();
+    void configDialogNextQuoteButtonCyclesPreview();
+    void configDialogEditsIntervalSchedule();
     void configDialogLoadsSettingsAndRendersPreview();
 };
 
@@ -192,7 +209,9 @@ void WallpaperTest::configDefaults_whenOnlySpeakersArePresent()
     QVERIFY2(disco::parseConfigJson(R"({"speakers": ["Volition"]})", &config, &error),
              qPrintable(error));
     QCOMPARE(config.speakers, QStringList{QStringLiteral("Volition")});
+    QVERIFY(config.quoteIds.isEmpty());
     QCOMPARE(config.wallpaper.changeTimeSeconds, 0);
+    QCOMPARE(config.wallpaper.intervalMinutes, 0);
     QVERIFY(config.wallpaper.background.isEmpty());
     QVERIFY(config.wallpaper.monitors.isEmpty());
     QCOMPARE(config.wallpaper.overlayOpacity, 0.62);
@@ -209,8 +228,10 @@ void WallpaperTest::configParsesAllWallpaperSettings()
 {
     const QByteArray json = R"({
         "speakers": ["Shivers", "Volition"],
+        "quote_ids": ["2:1", "5:7"],
         "wallpaper": {
             "change_time": "09:30",
+            "interval_minutes": 90,
             "background": "~/walls",
             "monitors": ["eDP-1", "DP-2"],
             "overlay_opacity": 0.72,
@@ -226,7 +247,9 @@ void WallpaperTest::configParsesAllWallpaperSettings()
     QString error;
     QVERIFY2(disco::parseConfigJson(json, &config, &error), qPrintable(error));
     QCOMPARE(config.speakers.size(), 2);
+    QCOMPARE(config.quoteIds, (QStringList{QStringLiteral("2:1"), QStringLiteral("5:7")}));
     QCOMPARE(config.wallpaper.changeTimeSeconds, 9 * 3600 + 30 * 60);
+    QCOMPARE(config.wallpaper.intervalMinutes, 90);
     QCOMPARE(config.wallpaper.background, QStringLiteral("~/walls"));
     QCOMPARE(config.wallpaper.monitors.size(), 2);
     QCOMPARE(config.wallpaper.overlayOpacity, 0.72);
@@ -245,10 +268,17 @@ void WallpaperTest::configRejectsInvalidValues_data()
     QTest::newRow("invalid-json") << QByteArray("{");
     QTest::newRow("not-object") << QByteArray("[]");
     QTest::newRow("speakers-type") << QByteArray(R"({"speakers": "Volition"})");
+    QTest::newRow("quote-ids-type") << QByteArray(R"({"quote_ids": "1:1"})");
     QTest::newRow("wallpaper-type") << QByteArray(R"({"wallpaper": []})");
     QTest::newRow("change-time") << QByteArray(R"({"wallpaper": {"change_time": "24:00"}})");
     QTest::newRow("change-time-padding")
         << QByteArray(R"({"wallpaper": {"change_time": "9:00"}})");
+    QTest::newRow("interval-negative")
+        << QByteArray(R"({"wallpaper": {"interval_minutes": -1}})");
+    QTest::newRow("interval-float")
+        << QByteArray(R"({"wallpaper": {"interval_minutes": 1.5}})");
+    QTest::newRow("interval-too-large")
+        << QByteArray(R"({"wallpaper": {"interval_minutes": 525601}})");
     QTest::newRow("background-type")
         << QByteArray(R"({"wallpaper": {"background": 4}})");
     QTest::newRow("monitors-type")
@@ -290,7 +320,9 @@ void WallpaperTest::configSerializationRoundTripsThroughFile()
 {
     disco::AppConfig config;
     config.speakers = {QStringLiteral("Shivers"), QStringLiteral("Volition")};
+    config.quoteIds = {QStringLiteral("2:1"), QStringLiteral("5:7")};
     config.wallpaper.changeTimeSeconds = 9 * 3600 + 30 * 60;
+    config.wallpaper.intervalMinutes = 15;
     config.wallpaper.background = QStringLiteral("~/walls");
     config.wallpaper.monitors = {QStringLiteral("eDP-1")};
     config.wallpaper.overlayOpacity = 0.63;
@@ -318,7 +350,9 @@ void WallpaperTest::configSerializationRoundTripsThroughFile()
     disco::AppConfig loaded;
     QVERIFY2(disco::loadConfigFile(path, &loaded, &error), qPrintable(error));
     QCOMPARE(loaded.speakers, config.speakers);
+    QCOMPARE(loaded.quoteIds, config.quoteIds);
     QCOMPARE(loaded.wallpaper.changeTimeSeconds, config.wallpaper.changeTimeSeconds);
+    QCOMPARE(loaded.wallpaper.intervalMinutes, config.wallpaper.intervalMinutes);
     QCOMPARE(loaded.wallpaper.background, config.wallpaper.background);
     QCOMPARE(loaded.wallpaper.monitors, config.wallpaper.monitors);
     QVERIFY(qAbs(loaded.wallpaper.overlayOpacity - config.wallpaper.overlayOpacity) < 1e-9);
@@ -409,6 +443,57 @@ void WallpaperTest::nextChangeAndDelayHonorCutoverTime()
              qint64(350));
 }
 
+void WallpaperTest::scheduleFormattingAndSummary()
+{
+    QCOMPARE(disco::formatIntervalMinutes(1), QStringLiteral("1 minute"));
+    QCOMPARE(disco::formatIntervalMinutes(5), QStringLiteral("5 minutes"));
+    QCOMPARE(disco::formatIntervalMinutes(60), QStringLiteral("1 hour"));
+    QCOMPARE(disco::formatIntervalMinutes(90), QStringLiteral("1 hour 30 minutes"));
+    QCOMPARE(disco::formatIntervalMinutes(1440), QStringLiteral("1 day"));
+    QCOMPARE(disco::formatIntervalMinutes(1500), QStringLiteral("1 day 1 hour"));
+    QCOMPARE(disco::scheduleSummary(9 * 3600 + 30 * 60, 0),
+             QStringLiteral("daily at 09:30"));
+    QCOMPARE(disco::scheduleSummary(0, 60), QStringLiteral("every 1 hour"));
+}
+
+void WallpaperTest::intervalScheduleUsesEpochBoundaries()
+{
+    const QDateTime before = utcTime(2026, 12, 21, 10, 7, 30);
+    const QDateTime boundary = utcTime(2026, 12, 21, 10, 10, 0);
+    const disco::PeriodInfo first = disco::periodFor(before, 9 * 3600, 5);
+    const disco::PeriodInfo same = disco::periodFor(utcTime(2026, 12, 21, 10, 9, 59), 0, 5);
+    const disco::PeriodInfo next = disco::periodFor(boundary, 0, 5);
+
+    QVERIFY(first.isInterval);
+    QCOMPARE(first.key, same.key);
+    QCOMPARE(first.ordinal, same.ordinal);
+    QCOMPARE(first.start, utcTime(2026, 12, 21, 10, 5));
+    QCOMPARE(first.nextChange, utcTime(2026, 12, 21, 10, 10));
+    QVERIFY(next.key != first.key);
+    QCOMPARE(next.ordinal, first.ordinal + 1);
+    QCOMPARE(next.start, boundary);
+    QCOMPARE(next.nextChange, utcTime(2026, 12, 21, 10, 15));
+    QCOMPARE(next.key, QStringLiteral("interval:5:%1").arg(next.ordinal));
+
+    const disco::PeriodInfo hourly = disco::periodFor(before, 0, 60);
+    QCOMPARE(hourly.start, utcTime(2026, 12, 21, 10, 0));
+    QCOMPARE(hourly.nextChange, utcTime(2026, 12, 21, 11, 0));
+
+    QCOMPARE(disco::nextRefreshDelayMs(utcTime(2026, 12, 21, 10, 14, 59, 900),
+                                       0,
+                                       30000,
+                                       5),
+             qint64(350));
+    QCOMPARE(disco::nextRefreshDelayMs(before, 0, 30000, 5), qint64(30000));
+
+    const disco::PeriodInfo daily = disco::periodFor(utcTime(2026, 12, 21, 8, 0),
+                                                     9 * 3600 + 30 * 60,
+                                                     0);
+    QVERIFY(!daily.isInterval);
+    QCOMPARE(daily.key, QStringLiteral("2026-12-20"));
+    QCOMPARE(daily.nextChange, utcTime(2026, 12, 21, 9, 30));
+}
+
 void WallpaperTest::quoteTextExtractionMatchesPythonBehavior_data()
 {
     QTest::addColumn<QString>("raw");
@@ -432,91 +517,79 @@ void WallpaperTest::quoteTextExtractionMatchesPythonBehavior()
     QCOMPARE(disco::extractQuoteText(raw), expected);
 }
 
-void WallpaperTest::quoteIdsSkipCommentsAndDuplicates()
-{
-    QTemporaryDir temp;
-    QVERIFY(temp.isValid());
-    const QString idsPath = temp.filePath(QStringLiteral("ids.txt"));
-    writeFile(idsPath, "# comment\n\n1:2\nelysia:1:2\n3:4\n");
-    QList<disco::DialogueId> ids;
-    QString error;
-    QVERIFY2(disco::loadQuoteIds(idsPath, &ids, &error), qPrintable(error));
-    QCOMPARE(ids, (QList<disco::DialogueId>{{1, 2}, {3, 4}}));
-}
-
-void WallpaperTest::quoteIdsRejectInvalidLines()
-{
-    QTemporaryDir temp;
-    QVERIFY(temp.isValid());
-    const QString idsPath = temp.filePath(QStringLiteral("ids.txt"));
-    QList<disco::DialogueId> ids;
-    QString error;
-
-    writeFile(idsPath, "not-an-id\n");
-    QVERIFY(!disco::loadQuoteIds(idsPath, &ids, &error));
-    QVERIFY(error.contains(QStringLiteral("expected conversation:dialogue")));
-
-    writeFile(idsPath, "# only a comment\n");
-    QVERIFY(!disco::loadQuoteIds(idsPath, &ids, &error));
-    QVERIFY(error.contains(QStringLiteral("no dialogue ids")));
-}
-
 void WallpaperTest::quotesLoadFromDatabaseWithSpeakerAliases()
 {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
     const QString dbPath = temp.filePath(QStringLiteral("DiscoElysium.db"));
-    const QString idsPath = temp.filePath(QStringLiteral("ids.txt"));
     createQuoteDatabase(dbPath);
-    writeFile(idsPath, "1:1\nelysia:2:1\n");
 
     QList<disco::Quote> quotes;
     QString error;
-    QVERIFY2(disco::loadQuotes(dbPath, idsPath, &quotes, &error), qPrintable(error));
+    QVERIFY2(disco::loadQuotes(dbPath, &quotes, &error), qPrintable(error));
     QCOMPARE(quotes.size(), 2);
     QCOMPARE(quotes.at(0).speaker, QStringLiteral("Volition"));
     QCOMPARE(quotes.at(0).text,
              QStringLiteral("The road to healing is going to be a long one. Stay the course."));
+    QCOMPARE(quotes.at(0).sourceId, QStringLiteral("1:1"));
     QCOMPARE(quotes.at(1).speaker, QStringLiteral("Klaasje"));
     QCOMPARE(quotes.at(1).text, QStringLiteral("Mhm. There is nothing on Mundi."));
+    QCOMPARE(quotes.at(1).sourceId, QStringLiteral("2:1"));
 }
 
-void WallpaperTest::quotesReportMissingDatabaseAndId()
+void WallpaperTest::quotesReportMissingDatabase()
 {
     QList<disco::Quote> quotes;
     QString error;
     QVERIFY(!disco::loadQuotes(QStringLiteral("/nonexistent/DiscoElysium.db"),
-                               QStringLiteral("/nonexistent/ids.txt"),
                                &quotes,
                                &error));
     QVERIFY(error.contains(QStringLiteral("git submodule")));
-
-    QTemporaryDir temp;
-    QVERIFY(temp.isValid());
-    const QString dbPath = temp.filePath(QStringLiteral("DiscoElysium.db"));
-    const QString idsPath = temp.filePath(QStringLiteral("ids.txt"));
-    createQuoteDatabase(dbPath);
-    writeFile(idsPath, "99:99\n");
-    QVERIFY(!disco::loadQuotes(dbPath, idsPath, &quotes, &error));
-    QVERIFY(error.contains(QStringLiteral("99:99 not found")));
 }
 
 void WallpaperTest::speakerFilteringIsCaseInsensitive()
 {
     const QList<disco::Quote> quotes = sampleQuotes();
-    QStringList unmatched;
+    QStringList unmatchedSpeakers;
+    QStringList unmatchedIds;
     const QList<disco::Quote> selected =
         disco::filterQuotes(quotes,
                             {QStringLiteral("volition"), QStringLiteral("  inland empire ")},
-                            &unmatched);
-    QVERIFY(unmatched.isEmpty());
+                            {},
+                            &unmatchedSpeakers,
+                            &unmatchedIds);
+    QVERIFY(unmatchedSpeakers.isEmpty());
+    QVERIFY(unmatchedIds.isEmpty());
     QCOMPARE(selected.size(), 2);
     QCOMPARE(selected.at(0).speaker, QStringLiteral("Volition"));
     QCOMPARE(selected.at(1).speaker, QStringLiteral("Inland Empire"));
 
-    QCOMPARE(disco::filterQuotes(quotes, {}, &unmatched), quotes);
-    disco::filterQuotes(quotes, {QStringLiteral("Volition"), QStringLiteral("Nobody")}, &unmatched);
-    QCOMPARE(unmatched, QStringList{QStringLiteral("Nobody")});
+    QCOMPARE(disco::filterQuotes(quotes, {}, {}, &unmatchedSpeakers), quotes);
+    disco::filterQuotes(quotes,
+                        {QStringLiteral("Volition"), QStringLiteral("Nobody")},
+                        {},
+                        &unmatchedSpeakers);
+    QCOMPARE(unmatchedSpeakers, QStringList{QStringLiteral("Nobody")});
+}
+
+void WallpaperTest::quoteIdFilteringAndUnknownIds()
+{
+    const QList<disco::Quote> quotes = sampleQuotes();
+    QStringList unmatchedIds;
+    const QList<disco::Quote> selected = disco::filterQuotes(
+        quotes,
+        {},
+        {QStringLiteral("elysia:2:1"), QStringLiteral("99:99")},
+        nullptr,
+        &unmatchedIds);
+    QCOMPARE(selected, QList<disco::Quote>{quotes.at(1)});
+    QCOMPARE(unmatchedIds, QStringList{QStringLiteral("99:99")});
+
+    const QList<disco::Quote> intersection = disco::filterQuotes(
+        quotes, {QStringLiteral("Volition")}, {QStringLiteral("2:1")});
+    QVERIFY(intersection.isEmpty());
+
+    QCOMPARE(disco::filterQuotes(quotes, {}, {}), quotes);
 }
 
 void WallpaperTest::dailyPickIsDeterministicAndNeverRepeatsBackToBack()
@@ -557,27 +630,37 @@ void WallpaperTest::projectQuotesMatchThePythonPicker()
 
     QList<disco::Quote> quotes;
     QString error;
-    QVERIFY2(disco::loadQuotes(dbPath,
-                               QDir(kSourceDir).filePath(QStringLiteral("quote_ids.txt")),
-                               &quotes,
-                               &error),
-             qPrintable(error));
-    QCOMPARE(quotes.size(), 297);
+    QVERIFY2(disco::loadQuotes(dbPath, &quotes, &error), qPrintable(error));
+    QCOMPARE(quotes.size(), 64504);
+    QCOMPARE(quotes.first().sourceId, QStringLiteral("5:5"));
+    QCOMPARE(quotes.last().sourceId, QStringLiteral("1498:54"));
 
     QCOMPARE(disco::pickQuote(quotes, QDate(2026, 12, 19)),
              (disco::Quote{
-                 QStringLiteral("Sunday Friend"),
-                 QStringLiteral("Officer? You mean to say you haven't noticed the giant Coalition "
-                                "aerostatic peacefully patrolling the skies over Revachol?")}));
-    QCOMPARE(disco::pickQuote(quotes, QDate(2026, 12, 20)).text,
-             QStringLiteral("Two octopuses are smiling, reaching their tentacles toward each other "
-                            "in the coloured pencil drawings. The tickets permit access to a zoo "
-                            "in Revachol East. The aquarium costs extra — these let you go there "
-                            "too."));
-    QCOMPARE(disco::pickQuote(quotes, QDate(2026, 12, 21)).text,
-             QStringLiteral("I'm not. I'm Vacholiero. Not all Mesques have the Mesque look, "
-                            "either, you know. Things in the real world are a bit more... fluid. "
-                            "Stuff ain't always what it appears to be."));
+                 QStringLiteral("Kim Kitsuragi"),
+                 QStringLiteral("Yes. I'm still Kim Kitsuragi — still a lieutenant from "
+                                "Precinct 57."),
+                 QStringLiteral("1105:742"),
+             }));
+    QCOMPARE(disco::pickQuote(quotes, QDate(2026, 12, 20)),
+             (disco::Quote{
+                 QStringLiteral("Volition"),
+                 QStringLiteral("You don't have to. No one is forcing you to be a cop."),
+                 QStringLiteral("11:236"),
+             }));
+    QCOMPARE(disco::pickQuote(quotes, QDate(2026, 12, 21)),
+             (disco::Quote{
+                 QStringLiteral("You"),
+                 QStringLiteral("Actually, it doesn't have to be a beach. With a boombox like "
+                                "that, I'll bring the party into the streets!"),
+                 QStringLiteral("839:84"),
+             }));
+
+    const disco::PeriodInfo interval =
+        disco::periodFor(utcTime(2026, 12, 21, 10, 7, 30), 0, 5);
+    QCOMPARE(interval.key, QStringLiteral("interval:5:5992825"));
+    QCOMPARE(disco::pickQuote(quotes, interval.key, interval.ordinal).sourceId,
+             QStringLiteral("844:2"));
 }
 
 void WallpaperTest::backgroundResolvesFileDirectoryAndErrors()
@@ -784,7 +867,7 @@ void WallpaperTest::quoteOverrideRoundTripsAndClears()
     QVERIFY(!loaded.isValid());
 
     const disco::QuoteOverride saved{
-        QDate(2026, 12, 21),
+        QStringLiteral("interval:5:12345"),
         2,
         QStringLiteral("Klaasje"),
         QStringLiteral("Nothing on Mundi."),
@@ -794,7 +877,7 @@ void WallpaperTest::quoteOverrideRoundTripsAndClears()
 
     QVERIFY2(disco::loadQuoteOverride(statePath, &loaded, &error), qPrintable(error));
     QVERIFY(loaded.isValid());
-    QCOMPARE(loaded.logicalDate, saved.logicalDate);
+    QCOMPARE(loaded.periodKey, saved.periodKey);
     QCOMPARE(loaded.quoteIndex, saved.quoteIndex);
     QCOMPARE(loaded.speaker, saved.speaker);
     QCOMPARE(loaded.text, saved.text);
@@ -829,6 +912,12 @@ void WallpaperTest::quoteOverrideRejectsInvalidState()
               R"( "speaker": "Volition"})");
     QVERIFY(!disco::loadQuoteOverride(statePath, &loaded, &error));
     QVERIFY(error.contains(QStringLiteral("missing required fields")));
+
+    writeFile(statePath,
+              R"({"version": 1, "logical_date": "2026-12-21", "quote_index": 0,)"
+              R"( "speaker": "Volition", "text": "Stay the course."})");
+    QVERIFY2(disco::loadQuoteOverride(statePath, &loaded, &error), qPrintable(error));
+    QCOMPARE(loaded.periodKey, QStringLiteral("2026-12-21"));
 }
 
 void WallpaperTest::selectQuoteWithOverrideHandlesLifecycle()
@@ -839,6 +928,10 @@ void WallpaperTest::selectQuoteWithOverrideHandlesLifecycle()
     const QList<disco::Quote> quotes = sampleQuotes();
     const QDate day(2026, 12, 21);
     const QDate nextDay = day.addDays(1);
+    const QString dayKey = day.toString(Qt::ISODate);
+    const QString nextDayKey = nextDay.toString(Qt::ISODate);
+    const qint64 dayOrdinal = day.toJulianDay() - 1721425;
+    const qint64 nextDayOrdinal = nextDay.toJulianDay() - 1721425;
     const disco::Quote scheduled = disco::pickQuote(quotes, day);
     const disco::Quote overrideQuote =
         scheduled == quotes.at(1) ? quotes.at(2) : quotes.at(1);
@@ -850,7 +943,8 @@ void WallpaperTest::selectQuoteWithOverrideHandlesLifecycle()
 
     disco::selectQuoteWithOverride(statePath,
                                    quotes,
-                                   day,
+                                   dayKey,
+                                   dayOrdinal,
                                    &overrideState,
                                    &selected,
                                    &warning);
@@ -859,7 +953,7 @@ void WallpaperTest::selectQuoteWithOverrideHandlesLifecycle()
     QCOMPARE(selected, scheduled);
 
     const disco::QuoteOverride overrideToSave{
-        day,
+        dayKey,
         static_cast<int>(quotes.indexOf(overrideQuote)),
         overrideQuote.speaker,
         overrideQuote.text,
@@ -868,7 +962,8 @@ void WallpaperTest::selectQuoteWithOverrideHandlesLifecycle()
     QVERIFY2(disco::loadQuoteOverride(statePath, &overrideState, &error), qPrintable(error));
     disco::selectQuoteWithOverride(statePath,
                                    quotes,
-                                   day,
+                                   dayKey,
+                                   dayOrdinal,
                                    &overrideState,
                                    &selected,
                                    &warning);
@@ -881,7 +976,8 @@ void WallpaperTest::selectQuoteWithOverrideHandlesLifecycle()
     // A new logical day expires the override and restores scheduled selection.
     disco::selectQuoteWithOverride(statePath,
                                    quotes,
-                                   nextDay,
+                                   nextDayKey,
+                                   nextDayOrdinal,
                                    &overrideState,
                                    &selected,
                                    &warning);
@@ -892,7 +988,7 @@ void WallpaperTest::selectQuoteWithOverrideHandlesLifecycle()
 
     // An override removed by a speaker/config change also falls back cleanly.
     const disco::QuoteOverride removedQuote{
-        nextDay,
+        nextDayKey,
         0,
         QStringLiteral("Ghost"),
         QStringLiteral("This quote is no longer eligible."),
@@ -901,7 +997,8 @@ void WallpaperTest::selectQuoteWithOverrideHandlesLifecycle()
     QVERIFY2(disco::loadQuoteOverride(statePath, &overrideState, &error), qPrintable(error));
     disco::selectQuoteWithOverride(statePath,
                                    quotes,
-                                   nextDay,
+                                   nextDayKey,
+                                   nextDayOrdinal,
                                    &overrideState,
                                    &selected,
                                    &warning);
@@ -1008,6 +1105,7 @@ void WallpaperTest::configDialogLoadsSettingsAndRendersPreview()
     QVERIFY(temp.isValid());
     disco::AppConfig config;
     config.speakers = {QStringLiteral("Volition")};
+    config.quoteIds = {QStringLiteral("1:1"), QStringLiteral("99:99")};
     config.wallpaper.changeTimeSeconds = 9 * 3600 + 30 * 60;
     config.wallpaper.overlayOpacity = 0.45;
     config.wallpaper.quoteFontFamily = family;
@@ -1027,6 +1125,7 @@ void WallpaperTest::configDialogLoadsSettingsAndRendersPreview()
 
     const disco::AppConfig loaded = dialog.config();
     QCOMPARE(loaded.speakers, config.speakers);
+    QCOMPARE(loaded.quoteIds, config.quoteIds);
     QCOMPARE(loaded.wallpaper.changeTimeSeconds, config.wallpaper.changeTimeSeconds);
     QVERIFY(qAbs(loaded.wallpaper.overlayOpacity - config.wallpaper.overlayOpacity) < 1e-9);
     QCOMPARE(loaded.wallpaper.quoteFontSize, config.wallpaper.quoteFontSize);
@@ -1034,6 +1133,32 @@ void WallpaperTest::configDialogLoadsSettingsAndRendersPreview()
     QCOMPARE(loaded.wallpaper.quoteColor, config.wallpaper.quoteColor);
     QCOMPARE(loaded.wallpaper.speakerColor, config.wallpaper.speakerColor);
     QCOMPARE(loaded.wallpaper.alignment, config.wallpaper.alignment);
+
+    auto *quoteList = dialog.findChild<QListView *>(QStringLiteral("quoteList"));
+    auto *quoteSearch = dialog.findChild<QLineEdit *>(QStringLiteral("quoteSearch"));
+    auto *clearAllButton = dialog.findChild<QPushButton *>(QStringLiteral("clearAllQuotes"));
+    auto *selectVisibleButton =
+        dialog.findChild<QPushButton *>(QStringLiteral("selectVisibleQuotes"));
+    QVERIFY(quoteList);
+    QVERIFY(quoteSearch);
+    QVERIFY(clearAllButton);
+    QVERIFY(selectVisibleButton);
+    QCOMPARE(quoteList->model()->rowCount(), 3);
+
+    quoteSearch->setText(QStringLiteral("city"));
+    QCOMPARE(quoteList->model()->rowCount(), 1);
+    quoteSearch->clear();
+    QCOMPARE(quoteList->model()->rowCount(), 3);
+
+    QVERIFY(quoteList->model()->setData(quoteList->model()->index(0, 0),
+                                        Qt::Unchecked,
+                                        Qt::CheckStateRole));
+    QCOMPARE(dialog.config().quoteIds, QStringList{QStringLiteral("99:99")});
+    clearAllButton->click();
+    QVERIFY(dialog.config().quoteIds.isEmpty());
+    selectVisibleButton->click();
+    QCOMPARE(dialog.config().quoteIds,
+             (QStringList{QStringLiteral("1:1"), QStringLiteral("2:1"), QStringLiteral("3:1")}));
 
     const QPixmap screenshot = dialog.grab();
     QVERIFY(!screenshot.isNull());
@@ -1043,6 +1168,90 @@ void WallpaperTest::configDialogLoadsSettingsAndRendersPreview()
     if (!screenshotPath.isEmpty()) {
         QVERIFY2(screenshot.save(screenshotPath), qPrintable(screenshotPath));
     }
+    dialog.close();
+}
+
+void WallpaperTest::configDialogEditsIntervalSchedule()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    disco::AppConfig config;
+    config.wallpaper.changeTimeSeconds = 9 * 3600 + 30 * 60;
+    config.wallpaper.intervalMinutes = 90;
+    disco::ConfigDialog dialog(config,
+                               sampleQuotes(),
+                               temp.filePath(QStringLiteral("config.json")));
+    dialog.show();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.isVisible(), 1000);
+    QTest::qWait(150);
+
+    auto *mode = dialog.findChild<QComboBox *>(QStringLiteral("scheduleModeCombo"));
+    auto *value = dialog.findChild<QSpinBox *>(QStringLiteral("intervalValueSpin"));
+    auto *unit = dialog.findChild<QComboBox *>(QStringLiteral("intervalUnitCombo"));
+    auto *changeTime = dialog.findChild<QTimeEdit *>();
+    QVERIFY(mode);
+    QVERIFY(value);
+    QVERIFY(unit);
+    QVERIFY(changeTime);
+
+    QCOMPARE(mode->currentData().toString(), QStringLiteral("interval"));
+    QCOMPARE(value->value(), 90);
+    QCOMPARE(unit->currentData().toInt(), 1);
+    QVERIFY(!changeTime->isEnabled());
+    QVERIFY(value->isEnabled());
+    QVERIFY(unit->isEnabled());
+    QCOMPARE(dialog.config().wallpaper.intervalMinutes, 90);
+    QCOMPARE(dialog.config().wallpaper.changeTimeSeconds, 9 * 3600 + 30 * 60);
+
+    unit->setCurrentIndex(unit->findData(60));
+    QCOMPARE(dialog.config().wallpaper.intervalMinutes, 90 * 60);
+    value->setValue(2);
+    QCOMPARE(dialog.config().wallpaper.intervalMinutes, 120);
+
+    mode->setCurrentIndex(mode->findData(QStringLiteral("daily")));
+    QCOMPARE(dialog.config().wallpaper.intervalMinutes, 0);
+    QVERIFY(changeTime->isEnabled());
+    QVERIFY(!value->isEnabled());
+
+    mode->setCurrentIndex(mode->findData(QStringLiteral("interval")));
+    QCOMPARE(dialog.config().wallpaper.intervalMinutes, 120);
+    dialog.close();
+}
+
+void WallpaperTest::configDialogNextQuoteButtonCyclesPreview()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const disco::AppConfig config;
+    disco::ConfigDialog dialog(config,
+                               sampleQuotes(),
+                               temp.filePath(QStringLiteral("config.json")));
+    dialog.show();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.isVisible(), 1000);
+    QTest::qWait(200);
+
+    auto *nextButton = dialog.findChild<QPushButton *>(QStringLiteral("nextQuoteButton"));
+    auto *previewMessage = dialog.findChild<QLabel *>(QStringLiteral("previewMessage"));
+    QVERIFY(nextButton);
+    QVERIFY(previewMessage);
+    QVERIFY(nextButton->isEnabled());
+
+    const QString initial = previewMessage->text();
+    QVERIFY(initial.startsWith(QStringLiteral("Previewing ")));
+
+    nextButton->click();
+    const QString second = previewMessage->text();
+    QVERIFY(second.startsWith(QStringLiteral("Previewing ")));
+    QVERIFY(second != initial);
+
+    nextButton->click();
+    const QString third = previewMessage->text();
+    QVERIFY(third.startsWith(QStringLiteral("Previewing ")));
+    QVERIFY(third != second);
+    QVERIFY(third != initial);
+
+    nextButton->click();
+    QCOMPARE(previewMessage->text(), initial);
     dialog.close();
 }
 
