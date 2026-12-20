@@ -1,5 +1,6 @@
 #include "appconfig.h"
 #include "background.h"
+#include "guiconfigurator.h"
 #include "ipc.h"
 #include "quotes.h"
 #include "renderer.h"
@@ -13,7 +14,11 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QPixmap>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -141,6 +146,7 @@ private slots:
     void configRejectsInvalidValues_data();
     void configRejectsInvalidValues();
     void configReportsMissingFile();
+    void configSerializationRoundTripsThroughFile();
 
     void changeTimeParsesAndFormats();
     void logicalDateHonorsCutoverTime();
@@ -173,6 +179,7 @@ private slots:
     void controlServerReportsHandlerErrors();
     void controlServerRejectsSecondInstance();
     void nextRequestFailsWithoutRunningService();
+    void configDialogLoadsSettingsAndRendersPreview();
 };
 
 void WallpaperTest::configDefaults_whenOnlySpeakersArePresent()
@@ -274,6 +281,51 @@ void WallpaperTest::configReportsMissingFile()
                                    &config,
                                    &error));
     QVERIFY(error.contains(QStringLiteral("cannot read config")));
+}
+
+void WallpaperTest::configSerializationRoundTripsThroughFile()
+{
+    disco::AppConfig config;
+    config.speakers = {QStringLiteral("Shivers"), QStringLiteral("Volition")};
+    config.wallpaper.changeTimeSeconds = 9 * 3600 + 30 * 60;
+    config.wallpaper.background = QStringLiteral("~/walls");
+    config.wallpaper.monitors = {QStringLiteral("eDP-1")};
+    config.wallpaper.overlayOpacity = 0.63;
+    config.wallpaper.quoteFontFamily = QStringLiteral("Noto Serif");
+    config.wallpaper.quoteFontSize = 72;
+    config.wallpaper.speakerFontFamily = QStringLiteral("Noto Sans");
+    config.wallpaper.speakerFontSize = 18;
+    config.wallpaper.quoteColor = QColor(QStringLiteral("#abcdef"));
+    config.wallpaper.speakerColor = QColor(QStringLiteral("#123456"));
+    config.wallpaper.alignment = disco::TextAlignment::Right;
+
+    QJsonParseError parseError;
+    const QByteArray json =
+        QJsonDocument(disco::configToJson(config)).toJson(QJsonDocument::Indented);
+    const QJsonDocument document = QJsonDocument::fromJson(json, &parseError);
+    QCOMPARE(parseError.error, QJsonParseError::NoError);
+    QVERIFY(document.isObject());
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString path = temp.filePath(QStringLiteral("nested/config.json"));
+    QString error;
+    QVERIFY2(disco::saveConfigFile(path, config, &error), qPrintable(error));
+
+    disco::AppConfig loaded;
+    QVERIFY2(disco::loadConfigFile(path, &loaded, &error), qPrintable(error));
+    QCOMPARE(loaded.speakers, config.speakers);
+    QCOMPARE(loaded.wallpaper.changeTimeSeconds, config.wallpaper.changeTimeSeconds);
+    QCOMPARE(loaded.wallpaper.background, config.wallpaper.background);
+    QCOMPARE(loaded.wallpaper.monitors, config.wallpaper.monitors);
+    QVERIFY(qAbs(loaded.wallpaper.overlayOpacity - config.wallpaper.overlayOpacity) < 1e-9);
+    QCOMPARE(loaded.wallpaper.quoteFontFamily, config.wallpaper.quoteFontFamily);
+    QCOMPARE(loaded.wallpaper.quoteFontSize, config.wallpaper.quoteFontSize);
+    QCOMPARE(loaded.wallpaper.speakerFontFamily, config.wallpaper.speakerFontFamily);
+    QCOMPARE(loaded.wallpaper.speakerFontSize, config.wallpaper.speakerFontSize);
+    QCOMPARE(loaded.wallpaper.quoteColor, config.wallpaper.quoteColor);
+    QCOMPARE(loaded.wallpaper.speakerColor, config.wallpaper.speakerColor);
+    QCOMPARE(loaded.wallpaper.alignment, config.wallpaper.alignment);
 }
 
 void WallpaperTest::changeTimeParsesAndFormats()
@@ -905,6 +957,56 @@ void WallpaperTest::nextRequestFailsWithoutRunningService()
     QString error;
     QVERIFY(!disco::requestNextQuote(socketPath, &quote, &error));
     QVERIFY(error.contains(QStringLiteral("not running")));
+}
+
+void WallpaperTest::configDialogLoadsSettingsAndRendersPreview()
+{
+    const QStringList families = QFontDatabase::families();
+    if (families.isEmpty()) {
+        QSKIP("no fonts are available for the Qt widget configurator");
+    }
+    const QString family = families.first();
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    disco::AppConfig config;
+    config.speakers = {QStringLiteral("Volition")};
+    config.wallpaper.changeTimeSeconds = 9 * 3600 + 30 * 60;
+    config.wallpaper.overlayOpacity = 0.45;
+    config.wallpaper.quoteFontFamily = family;
+    config.wallpaper.quoteFontSize = 70;
+    config.wallpaper.speakerFontFamily = family;
+    config.wallpaper.speakerFontSize = 24;
+    config.wallpaper.quoteColor = QColor(QStringLiteral("#fedcba"));
+    config.wallpaper.speakerColor = QColor(QStringLiteral("#2468ac"));
+    config.wallpaper.alignment = disco::TextAlignment::Right;
+
+    disco::ConfigDialog dialog(config,
+                               sampleQuotes(),
+                               temp.filePath(QStringLiteral("config.json")));
+    dialog.show();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.isVisible(), 1000);
+    QTest::qWait(200);
+
+    const disco::AppConfig loaded = dialog.config();
+    QCOMPARE(loaded.speakers, config.speakers);
+    QCOMPARE(loaded.wallpaper.changeTimeSeconds, config.wallpaper.changeTimeSeconds);
+    QVERIFY(qAbs(loaded.wallpaper.overlayOpacity - config.wallpaper.overlayOpacity) < 1e-9);
+    QCOMPARE(loaded.wallpaper.quoteFontSize, config.wallpaper.quoteFontSize);
+    QCOMPARE(loaded.wallpaper.speakerFontSize, config.wallpaper.speakerFontSize);
+    QCOMPARE(loaded.wallpaper.quoteColor, config.wallpaper.quoteColor);
+    QCOMPARE(loaded.wallpaper.speakerColor, config.wallpaper.speakerColor);
+    QCOMPARE(loaded.wallpaper.alignment, config.wallpaper.alignment);
+
+    const QPixmap screenshot = dialog.grab();
+    QVERIFY(!screenshot.isNull());
+    QCOMPARE(screenshot.size(), dialog.size());
+
+    const QString screenshotPath = qEnvironmentVariable("DISCO_CONFIG_GUI_SCREENSHOT");
+    if (!screenshotPath.isEmpty()) {
+        QVERIFY2(screenshot.save(screenshotPath), qPrintable(screenshotPath));
+    }
+    dialog.close();
 }
 
 QTEST_MAIN(WallpaperTest)

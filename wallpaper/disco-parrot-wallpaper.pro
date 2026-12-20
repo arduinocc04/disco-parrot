@@ -1,4 +1,4 @@
-QT += core gui sql network
+QT += core gui sql network widgets
 
 TEMPLATE = app
 TARGET = disco-parrot-wallpaper
@@ -13,6 +13,7 @@ DEFINES += DISCO_PARROT_SOURCE_DIR=\\\"$$clean_path($$PWD/..)\\\"
 HEADERS += \
     $$PWD/src/appconfig.h \
     $$PWD/src/background.h \
+    $$PWD/src/guiconfigurator.h \
     $$PWD/src/ipc.h \
     $$PWD/src/log.h \
     $$PWD/src/quotes.h \
@@ -25,6 +26,7 @@ HEADERS += \
 SOURCES += \
     $$PWD/src/appconfig.cpp \
     $$PWD/src/background.cpp \
+    $$PWD/src/guiconfigurator.cpp \
     $$PWD/src/ipc.cpp \
     $$PWD/src/log.cpp \
     $$PWD/src/main.cpp \

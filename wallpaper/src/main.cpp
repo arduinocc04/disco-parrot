@@ -1,5 +1,6 @@
 #include "appconfig.h"
 #include "background.h"
+#include "guiconfigurator.h"
 #include "ipc.h"
 #include "log.h"
 #include "quotes.h"
@@ -8,6 +9,7 @@
 #include "service.h"
 #include "state.h"
 
+#include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -17,6 +19,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QMessageBox>
 #include <QRegularExpression>
 #include <QTextStream>
 #include <QTime>
@@ -40,6 +43,7 @@ void writeTopLevelUsage(FILE *stream)
                           "Commands:\n"
                           "  daemon    Start the native Wayland wallpaper daemon\n"
                           "  next      Advance the running daemon to the next quote\n"
+                          "  configure Open the Qt GUI configuration editor\n"
                           "  preview   Render one wallpaper image and exit\n\n"
                           "Run 'disco-parrot-wallpaper <command> --help' for command options.\n");
 }
@@ -297,6 +301,75 @@ int runPreviewCommand(int argc, char *argv[])
     return renderPreview(parser, config, eligibleQuotes, configPath, outputPath);
 }
 
+int runConfigureCommand(int argc, char *argv[])
+{
+    QApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("disco-parrot-wallpaper"));
+    app.setApplicationVersion(QStringLiteral("0.1.0"));
+
+    const QDir sourceDir(sourceDirectory());
+    const QString defaultConfig = sourceDir.filePath(QStringLiteral("config.json"));
+    const QString defaultIds = sourceDir.filePath(QStringLiteral("quote_ids.txt"));
+    const QString defaultDb =
+        sourceDir.filePath(QStringLiteral("sources/elysia/db/DiscoElysium.db"));
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(
+        QStringLiteral("Open the Qt GUI editor for Disco Parrot wallpaper configuration."));
+    parser.addHelpOption();
+    parser.addVersionOption();
+    parser.addPositionalArgument(
+        QStringLiteral("configure"),
+        QStringLiteral("Open the GUI configuration editor."));
+    addPathOptions(parser, defaultConfig, defaultIds, defaultDb);
+    parser.process(app);
+    if (!checkCommandPosition(parser, QStringLiteral("configure"))) {
+        return 2;
+    }
+
+    const QString configPath = absoluteOptionPath(parser, QStringLiteral("config"));
+    const QString idsPath = absoluteOptionPath(parser, QStringLiteral("ids"));
+    const QString dbPath = absoluteOptionPath(parser, QStringLiteral("db"));
+
+    disco::AppConfig config;
+    QString error;
+    if (QFileInfo::exists(configPath)) {
+        if (!disco::loadConfigFile(configPath, &config, &error)) {
+            QMessageBox::critical(nullptr,
+                                  QStringLiteral("Cannot open configuration"),
+                                  error);
+            disco::logError(error);
+            return 1;
+        }
+    }
+
+    QList<disco::Quote> allQuotes;
+    if (!disco::loadQuotes(dbPath, idsPath, &allQuotes, &error)) {
+        QMessageBox::critical(nullptr,
+                              QStringLiteral("Cannot load quote data"),
+                              error);
+        disco::logError(error);
+        return 1;
+    }
+
+    disco::ConfigDialog dialog(config, allQuotes, configPath);
+    if (dialog.exec() != QDialog::Accepted) {
+        return 0;
+    }
+
+    if (!disco::saveConfigFile(configPath, dialog.config(), &error)) {
+        QMessageBox::critical(nullptr,
+                              QStringLiteral("Cannot save configuration"),
+                              error);
+        disco::logError(error);
+        return 1;
+    }
+
+    QTextStream out(stdout);
+    out << QStringLiteral("Saved configuration to %1\n").arg(configPath);
+    return 0;
+}
+
 int runDaemonCommand(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
@@ -378,12 +451,15 @@ int main(int argc, char *argv[])
     if (command == QStringLiteral("next")) {
         return runNextCommand(argc, argv);
     }
+    if (command == QStringLiteral("configure")) {
+        return runConfigureCommand(argc, argv);
+    }
     if (command == QStringLiteral("preview")) {
         return runPreviewCommand(argc, argv);
     }
 
     disco::logError(
-        QStringLiteral("unknown command %1; use daemon, next, or preview").arg(command));
+        QStringLiteral("unknown command %1; use daemon, next, configure, or preview").arg(command));
     writeTopLevelUsage(stderr);
     return 2;
 }

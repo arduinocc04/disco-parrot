@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QColor>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 
@@ -34,5 +35,7 @@ struct AppConfig {
 
 bool parseConfigJson(const QByteArray &data, AppConfig *config, QString *error);
 bool loadConfigFile(const QString &path, AppConfig *config, QString *error);
+QJsonObject configToJson(const AppConfig &config);
+bool saveConfigFile(const QString &path, const AppConfig &config, QString *error);
 
 } // namespace disco

@@ -2,17 +2,33 @@
 
 #include "schedule.h"
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QJsonValue>
+#include <QSaveFile>
 
 #include <cmath>
 
 namespace disco {
 namespace {
+
+QString alignmentName(TextAlignment alignment)
+{
+    switch (alignment) {
+    case TextAlignment::Left:
+        return QStringLiteral("left");
+    case TextAlignment::Right:
+        return QStringLiteral("right");
+    case TextAlignment::Center:
+        break;
+    }
+    return QStringLiteral("center");
+}
 
 bool readString(const QJsonObject &object,
                 const QString &key,
@@ -289,6 +305,63 @@ bool loadConfigFile(const QString &path, AppConfig *config, QString *error)
     QString detail;
     if (!parseConfigJson(file.readAll(), config, &detail)) {
         *error = QStringLiteral("%1: %2").arg(path, detail);
+        return false;
+    }
+    return true;
+}
+
+QJsonObject configToJson(const AppConfig &config)
+{
+    QJsonArray speakers;
+    for (const QString &speaker : config.speakers) {
+        speakers.append(speaker);
+    }
+
+    QJsonArray monitors;
+    for (const QString &monitor : config.wallpaper.monitors) {
+        monitors.append(monitor);
+    }
+
+    QJsonObject colors;
+    colors.insert(QStringLiteral("quote"), config.wallpaper.quoteColor.name(QColor::HexRgb));
+    colors.insert(QStringLiteral("speaker"),
+                  config.wallpaper.speakerColor.name(QColor::HexRgb));
+
+    QJsonObject wallpaper;
+    wallpaper.insert(QStringLiteral("change_time"),
+                     formatChangeTime(config.wallpaper.changeTimeSeconds));
+    wallpaper.insert(QStringLiteral("background"), config.wallpaper.background);
+    wallpaper.insert(QStringLiteral("monitors"), monitors);
+    wallpaper.insert(QStringLiteral("overlay_opacity"), config.wallpaper.overlayOpacity);
+    wallpaper.insert(QStringLiteral("font"), config.wallpaper.quoteFontFamily);
+    wallpaper.insert(QStringLiteral("font_size"), config.wallpaper.quoteFontSize);
+    wallpaper.insert(QStringLiteral("speaker_font"), config.wallpaper.speakerFontFamily);
+    wallpaper.insert(QStringLiteral("speaker_font_size"), config.wallpaper.speakerFontSize);
+    wallpaper.insert(QStringLiteral("colors"), colors);
+    wallpaper.insert(QStringLiteral("alignment"), alignmentName(config.wallpaper.alignment));
+
+    QJsonObject root;
+    root.insert(QStringLiteral("speakers"), speakers);
+    root.insert(QStringLiteral("wallpaper"), wallpaper);
+    return root;
+}
+
+bool saveConfigFile(const QString &path, const AppConfig &config, QString *error)
+{
+    const QFileInfo info(path);
+    if (!QDir().mkpath(info.absolutePath())) {
+        *error = QStringLiteral("%1: cannot create config directory").arg(info.absolutePath());
+        return false;
+    }
+
+    const QByteArray data = QJsonDocument(configToJson(config)).toJson(QJsonDocument::Indented);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        *error = QStringLiteral("%1: cannot write config: %2").arg(path, file.errorString());
+        return false;
+    }
+    if (file.write(data) != data.size() || !file.commit()) {
+        *error = QStringLiteral("%1: failed to save config: %2").arg(path, file.errorString());
         return false;
     }
     return true;

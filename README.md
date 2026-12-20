@@ -59,6 +59,7 @@ Usage: disco-parrot-wallpaper <command> [options]
 Commands:
   daemon    Start the native Wayland wallpaper daemon
   next      Advance the running daemon to the next quote
+  configure Open the Qt GUI configuration editor
   preview   Render one wallpaper image and exit
 ```
 
@@ -110,6 +111,33 @@ selection resumes. If a speaker-whitelist or quote-id change removes the
 overridden quote, the service logs a warning, clears the override, and
 returns to scheduled selection. `next` exits non-zero with an error when the
 wallpaper service is not running.
+
+### Configure with the GUI
+
+Open the Qt GUI settings editor:
+
+```sh
+./wallpaper/build/disco-parrot-wallpaper configure
+```
+
+The editor reads the same `config.json` and writes it atomically when you
+press **Save**. Canceling leaves the file unchanged. It provides:
+
+- Background file or directory picker, with a button to clear back to the
+  built-in backdrop
+- Local change time and connected-monitor selection
+- Overlay slider, font selectors, quote and speaker font sizes, color pickers,
+  and alignment selection
+- Searchable speaker checklist with quote counts and select-all/allow-all
+  actions
+- Live rendered preview that updates as settings change and uses the current
+  date, speaker whitelist, background, and appearance settings
+
+The GUI can be opened while the daemon is running or stopped. A running
+daemon notices the saved `config.json` and applies it without a restart.
+Saving is blocked if the selected speakers leave no eligible quotes. Use
+`--config FILE`, `--ids FILE`, or `--db FILE` to edit or preview against
+different files.
 
 ### Preview one wallpaper
 
