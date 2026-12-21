@@ -20,7 +20,7 @@ this repository:
   non-Wayland Qt platform).
 - `qmake6`, `make` for build
 #### Arch
-- `sudo pacman -S layer-shell-qt qt6-base qmake6 make`
+- `sudo pacman -S layer-shell-qt qt6-base make`
 ### Manual
 
 for Disco Elysium quotes db:
