@@ -40,7 +40,7 @@ make -C build -j"$(nproc)"
 ./build/disco-parrot-wallpaper daemon
 ```
 The daemon stays running, repaints on each daily cutover, watches
-`config.json` for edits.
+`~/.config/disco-parrot/config.json` for edits.
 
 ```text
 Usage: disco-parrot-wallpaper <command> [options]
@@ -68,9 +68,10 @@ cutover. `--size` defaults to `1920x1080`.
 
 ### Wallpaper configuration
 
-Settings live in `config.json` at the repository root.
-If `config.json` does not exist, the Qt commands create it by copying
-`config.default.json` on first run.
+Settings live in `~/.config/disco-parrot/config.json` (or
+`$XDG_CONFIG_HOME/disco-parrot/config.json` when `XDG_CONFIG_HOME` is set).
+If it does not exist, the `daemon`, `configure`, and `preview` commands create
+it by copying `config.default.json` on first run.
 
-The program watches `config.json`. Saving a valid change applies it without
-a restart.
+The program watches the configuration file. Saving a valid change applies it
+without a restart.

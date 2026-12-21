@@ -162,6 +162,7 @@ private slots:
     void configRejectsInvalidValues();
     void configReportsMissingFile();
     void configSerializationRoundTripsThroughFile();
+    void configDefaultPathUsesUserConfigDirectory();
     void monitorDisplayLabelUsesPhysicalModeAndRefresh();
     void waylandMonitorModeQueryReturnsValidModesWhenAvailable();
 
@@ -363,6 +364,26 @@ void WallpaperTest::configSerializationRoundTripsThroughFile()
     QCOMPARE(loaded.wallpaper.quoteColor, config.wallpaper.quoteColor);
     QCOMPARE(loaded.wallpaper.speakerColor, config.wallpaper.speakerColor);
     QCOMPARE(loaded.wallpaper.alignment, config.wallpaper.alignment);
+}
+
+void WallpaperTest::configDefaultPathUsesUserConfigDirectory()
+{
+    const QByteArray previousXdgConfigHome = qgetenv("XDG_CONFIG_HOME");
+
+    qputenv("XDG_CONFIG_HOME", QByteArrayLiteral("/tmp/disco-parrot-config-home"));
+    QCOMPARE(disco::defaultConfigFilePath(),
+             QStringLiteral("/tmp/disco-parrot-config-home/disco-parrot/config.json"));
+
+    qputenv("XDG_CONFIG_HOME", QByteArrayLiteral("relative/path"));
+    QCOMPARE(disco::defaultConfigFilePath(),
+             QDir(QDir::homePath())
+                 .filePath(QStringLiteral(".config/disco-parrot/config.json")));
+
+    if (previousXdgConfigHome.isEmpty()) {
+        qunsetenv("XDG_CONFIG_HOME");
+    } else {
+        qputenv("XDG_CONFIG_HOME", previousXdgConfigHome);
+    }
 }
 
 void WallpaperTest::monitorDisplayLabelUsesPhysicalModeAndRefresh()
