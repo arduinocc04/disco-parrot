@@ -63,6 +63,11 @@ bool ensureDefaultConfig(const QString &configPath,
     if (!QFileInfo::exists(templatePath)) {
         return true;
     }
+    if (!QDir().mkpath(QFileInfo(configPath).absolutePath())) {
+        *error = QStringLiteral("could not create %1")
+                     .arg(QDir::toNativeSeparators(QFileInfo(configPath).absolutePath()));
+        return false;
+    }
     if (QFile::copy(templatePath, configPath)) {
         return true;
     }
@@ -280,7 +285,7 @@ int runPreviewCommand(int argc, char *argv[])
     app.setApplicationVersion(QStringLiteral("0.1.0"));
 
     const QDir sourceDir(sourceDirectory());
-    const QString defaultConfig = sourceDir.filePath(QStringLiteral("config.json"));
+    const QString defaultConfig = disco::defaultConfigFilePath();
     const QString defaultDb =
         sourceDir.filePath(QStringLiteral("sources/elysia/db/DiscoElysium.db"));
 
@@ -340,7 +345,7 @@ int runConfigureCommand(int argc, char *argv[])
     app.setApplicationVersion(QStringLiteral("0.1.0"));
 
     const QDir sourceDir(sourceDirectory());
-    const QString defaultConfig = sourceDir.filePath(QStringLiteral("config.json"));
+    const QString defaultConfig = disco::defaultConfigFilePath();
     const QString defaultDb =
         sourceDir.filePath(QStringLiteral("sources/elysia/db/DiscoElysium.db"));
 
@@ -415,7 +420,7 @@ int runDaemonCommand(int argc, char *argv[])
     app.setQuitOnLastWindowClosed(false);
 
     const QDir sourceDir(sourceDirectory());
-    const QString defaultConfig = sourceDir.filePath(QStringLiteral("config.json"));
+    const QString defaultConfig = disco::defaultConfigFilePath();
     const QString defaultDb =
         sourceDir.filePath(QStringLiteral("sources/elysia/db/DiscoElysium.db"));
 

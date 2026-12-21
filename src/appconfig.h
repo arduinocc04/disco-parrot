@@ -35,6 +35,8 @@ struct AppConfig {
     WallpaperSettings wallpaper;
 };
 
+QString defaultConfigFilePath();
+
 bool parseConfigJson(const QByteArray &data, AppConfig *config, QString *error);
 bool loadConfigFile(const QString &path, AppConfig *config, QString *error);
 QJsonObject configToJson(const AppConfig &config);

@@ -268,6 +268,19 @@ bool parseWallpaper(const QJsonObject &root, WallpaperSettings *settings, QStrin
 
 } // namespace
 
+QString defaultConfigFilePath()
+{
+    const QByteArray xdgConfigHome = qgetenv("XDG_CONFIG_HOME");
+    if (!xdgConfigHome.isEmpty()) {
+        const QString directory = QString::fromLocal8Bit(xdgConfigHome);
+        if (QDir::isAbsolutePath(directory)) {
+            return QDir(directory).filePath(QStringLiteral("disco-parrot/config.json"));
+        }
+    }
+    return QDir(QDir::homePath())
+        .filePath(QStringLiteral(".config/disco-parrot/config.json"));
+}
+
 bool parseConfigJson(const QByteArray &data, AppConfig *config, QString *error)
 {
     QJsonParseError parseError;
