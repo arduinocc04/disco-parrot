@@ -1,6 +1,4 @@
-__pycache__/
-*.pyc
-wallpaper/build/
-wallpaper/build-tests/
-wallpaper/.qmake.stash
+build/
+build-tests/
+.qmake.stash
 config.json

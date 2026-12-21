@@ -7,7 +7,7 @@ CONFIG -= app_bundle
 
 INCLUDEPATH += $$PWD/../src
 
-DEFINES += DISCO_PARROT_SOURCE_DIR=\\\"$$clean_path($$PWD/../..)\\\"
+DEFINES += DISCO_PARROT_SOURCE_DIR=\\\"$$clean_path($$PWD/..)\\\"
 
 SOURCES += \
     $$PWD/../src/appconfig.cpp \

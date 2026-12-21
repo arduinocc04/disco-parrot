@@ -8,7 +8,7 @@ CONFIG -= app_bundle
 INCLUDEPATH += $$PWD/src
 LIBS += -lLayerShellQtInterface -lwayland-client
 
-DEFINES += DISCO_PARROT_SOURCE_DIR=\\\"$$clean_path($$PWD/..)\\\"
+DEFINES += DISCO_PARROT_SOURCE_DIR=\\\"$$clean_path($$PWD)\\\"
 
 HEADERS += \
     $$PWD/src/appconfig.h \
