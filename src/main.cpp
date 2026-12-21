@@ -8,7 +8,6 @@
 #include "schedule.h"
 #include "service.h"
 #include "state.h"
-#include "tuiconfigurator.h"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -46,7 +45,6 @@ void writeTopLevelUsage(FILE *stream)
                           "  daemon    Start the native Wayland wallpaper daemon\n"
                           "  next      Advance the running daemon to the next quote\n"
                           "  configure Open the Qt GUI configuration editor\n"
-                          "  tui       Open the terminal configuration editor\n"
                           "  preview   Render one wallpaper image and exit\n\n"
                           "Run 'disco-parrot-wallpaper <command> --help' for command options.\n");
 }
@@ -409,58 +407,6 @@ int runConfigureCommand(int argc, char *argv[])
     return 0;
 }
 
-int runTuiCommand(int argc, char *argv[])
-{
-    QCoreApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("disco-parrot-wallpaper"));
-    app.setApplicationVersion(QStringLiteral("0.1.0"));
-
-    const QDir sourceDir(sourceDirectory());
-    const QString defaultConfig = sourceDir.filePath(QStringLiteral("config.json"));
-    const QString defaultDb =
-        sourceDir.filePath(QStringLiteral("sources/elysia/db/DiscoElysium.db"));
-
-    QCommandLineParser parser;
-    parser.setApplicationDescription(
-        QStringLiteral("Open the terminal editor for Disco Parrot wallpaper configuration."));
-    parser.addHelpOption();
-    parser.addVersionOption();
-    parser.addPositionalArgument(
-        QStringLiteral("tui"),
-        QStringLiteral("Open the terminal configuration editor."));
-    addPathOptions(parser, defaultConfig, defaultDb);
-    parser.process(app);
-    if (!checkCommandPosition(parser, QStringLiteral("tui"))) {
-        return 2;
-    }
-
-    const QString configPath = absoluteOptionPath(parser, QStringLiteral("config"));
-    const QString dbPath = absoluteOptionPath(parser, QStringLiteral("db"));
-
-    disco::AppConfig config;
-    QString error;
-    if (!ensureDefaultConfig(configPath, defaultConfig, sourceDir, &error)) {
-        disco::logError(error);
-        return 1;
-    }
-    if (QFileInfo::exists(configPath) && !disco::loadConfigFile(configPath, &config, &error)) {
-        disco::logError(error);
-        return 1;
-    }
-
-    QList<disco::Quote> allQuotes;
-    if (!disco::loadQuotes(dbPath, &allQuotes, &error)) {
-        disco::logError(error);
-        return 1;
-    }
-
-    const int result = disco::runTuiConfigurator(config, allQuotes, configPath, &error);
-    if (result != 0 && !error.isEmpty()) {
-        disco::logError(error);
-    }
-    return result;
-}
-
 int runDaemonCommand(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
@@ -546,15 +492,12 @@ int main(int argc, char *argv[])
     if (command == QStringLiteral("configure")) {
         return runConfigureCommand(argc, argv);
     }
-    if (command == QStringLiteral("tui")) {
-        return runTuiCommand(argc, argv);
-    }
     if (command == QStringLiteral("preview")) {
         return runPreviewCommand(argc, argv);
     }
 
     disco::logError(
-        QStringLiteral("unknown command %1; use daemon, next, configure, tui, or preview")
+        QStringLiteral("unknown command %1; use daemon, next, configure, or preview")
             .arg(command));
     writeTopLevelUsage(stderr);
     return 2;
