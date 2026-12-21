@@ -18,7 +18,7 @@ this repository:
 - LayerShellQt 6.
 - Qt's Wayland platform plugin (the program refuses to run on X11 or a
   non-Wayland Qt platform).
-- `qmake6`, `make` for build
+- `qt6-base`, `make` for build
 #### Arch
 - `sudo pacman -S layer-shell-qt qt6-base make`
 ### Manual
