@@ -75,3 +75,14 @@ it by copying `config.default.json` on first run.
 
 The program watches the configuration file. Saving a valid change applies it
 without a restart.
+
+## License
+
+The source code in this repository is licensed under the MIT License. See
+[`LICENSE`](LICENSE).
+
+This license applies only to this project's source code. It does not cover the
+Disco Elysium quotes, dialogue data, or the `sources/elysia` submodule, which
+remain the property of their respective rights holders. Disco Elysium and its
+dialogue are © ZA/UM. This project is unofficial and is not affiliated with or
+endorsed by ZA/UM.
