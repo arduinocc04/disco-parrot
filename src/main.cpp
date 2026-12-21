@@ -40,13 +40,13 @@ QString sourceDirectory()
 void writeTopLevelUsage(FILE *stream)
 {
     QTextStream out(stream);
-    out << QStringLiteral("Usage: disco-parrot-wallpaper <command> [options]\n\n"
+    out << QStringLiteral("Usage: disco-parrot <command> [options]\n\n"
                           "Commands:\n"
                           "  daemon    Start the native Wayland wallpaper daemon\n"
                           "  next      Advance the running daemon to the next quote\n"
                           "  configure Open the Qt GUI configuration editor\n"
                           "  preview   Render one wallpaper image and exit\n\n"
-                          "Run 'disco-parrot-wallpaper <command> --help' for command options.\n");
+                          "Run 'disco-parrot <command> --help' for command options.\n");
 }
 
 bool ensureDefaultConfig(const QString &configPath,
@@ -101,7 +101,7 @@ bool checkCommandPosition(const QCommandLineParser &parser,
         return true;
     }
     disco::logError(
-        QStringLiteral("usage: disco-parrot-wallpaper %1 [options]").arg(expectedCommand));
+        QStringLiteral("usage: disco-parrot %1 [options]").arg(expectedCommand));
     return false;
 }
 
@@ -250,7 +250,7 @@ int renderPreview(const QCommandLineParser &parser,
 int runNextCommand(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("disco-parrot-wallpaper"));
+    app.setApplicationName(QStringLiteral("disco-parrot"));
     app.setApplicationVersion(QStringLiteral("0.1.0"));
 
     QCommandLineParser parser;
@@ -281,7 +281,7 @@ int runNextCommand(int argc, char *argv[])
 int runPreviewCommand(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("disco-parrot-wallpaper"));
+    app.setApplicationName(QStringLiteral("disco-parrot"));
     app.setApplicationVersion(QStringLiteral("0.1.0"));
 
     const QDir sourceDir(sourceDirectory());
@@ -341,7 +341,7 @@ int runPreviewCommand(int argc, char *argv[])
 int runConfigureCommand(int argc, char *argv[])
 {
     QApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("disco-parrot-wallpaper"));
+    app.setApplicationName(QStringLiteral("disco-parrot"));
     app.setApplicationVersion(QStringLiteral("0.1.0"));
 
     const QDir sourceDir(sourceDirectory());
@@ -415,7 +415,7 @@ int runConfigureCommand(int argc, char *argv[])
 int runDaemonCommand(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("disco-parrot-wallpaper"));
+    app.setApplicationName(QStringLiteral("disco-parrot"));
     app.setApplicationVersion(QStringLiteral("0.1.0"));
     app.setQuitOnLastWindowClosed(false);
 
@@ -485,7 +485,7 @@ int main(int argc, char *argv[])
     }
     if (command == QStringLiteral("--version") || command == QStringLiteral("-v")) {
         QTextStream out(stdout);
-        out << QStringLiteral("disco-parrot-wallpaper 0.1.0\n");
+        out << QStringLiteral("disco-parrot 0.1.0\n");
         return 0;
     }
     if (command == QStringLiteral("daemon")) {

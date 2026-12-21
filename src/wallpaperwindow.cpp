@@ -27,7 +27,7 @@ WallpaperWindow::WallpaperWindow(QScreen *screen)
         return;
     }
 
-    layerShell->setScope(QStringLiteral("disco-parrot-wallpaper"));
+    layerShell->setScope(QStringLiteral("disco-parrot"));
     layerShell->setLayer(LayerShellQt::Window::LayerBackground);
     LayerShellQt::Window::Anchors anchors;
     anchors.setFlag(LayerShellQt::Window::AnchorTop);

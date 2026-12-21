@@ -1,7 +1,7 @@
 QT += core gui sql network widgets
 
 TEMPLATE = app
-TARGET = disco-parrot-wallpaper
+TARGET = disco-parrot
 CONFIG += c++17 warn_on
 CONFIG -= app_bundle
 

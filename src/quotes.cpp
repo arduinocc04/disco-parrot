@@ -148,7 +148,7 @@ bool loadQuotes(const QString &dbPath, QList<Quote> *quotes, QString *error)
     }
 
     const QString connectionName =
-        QStringLiteral("disco-parrot-wallpaper-")
+        QStringLiteral("disco-parrot-")
         + QUuid::createUuid().toString(QUuid::WithoutBraces);
     QList<Quote> result;
     bool ok = false;

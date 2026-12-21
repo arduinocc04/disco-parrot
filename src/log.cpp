@@ -17,18 +17,18 @@ void writeLine(const QByteArray &line, FILE *stream)
 
 void logInfo(const QString &message)
 {
-    writeLine(QByteArrayLiteral("disco-parrot-wallpaper: ") + message.toUtf8() + '\n', stderr);
+    writeLine(QByteArrayLiteral("disco-parrot: ") + message.toUtf8() + '\n', stderr);
 }
 
 void logWarning(const QString &message)
 {
-    writeLine(QByteArrayLiteral("disco-parrot-wallpaper: warning: ") + message.toUtf8() + '\n',
+    writeLine(QByteArrayLiteral("disco-parrot: warning: ") + message.toUtf8() + '\n',
               stderr);
 }
 
 void logError(const QString &message)
 {
-    writeLine(QByteArrayLiteral("disco-parrot-wallpaper: ") + message.toUtf8() + '\n', stderr);
+    writeLine(QByteArrayLiteral("disco-parrot: ") + message.toUtf8() + '\n', stderr);
 }
 
 } // namespace disco

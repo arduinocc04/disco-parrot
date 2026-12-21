@@ -232,7 +232,7 @@ ConfigDialog::ConfigDialog(const AppConfig &initialConfig,
     , m_configDir(QFileInfo(configPath).absoluteDir())
 {
     setWindowTitle(
-        QStringLiteral("Disco Parrot Wallpaper Configuration — %1")
+        QStringLiteral("Disco Parrot Configuration — %1")
             .arg(QFileInfo(configPath).absoluteFilePath()));
     setMinimumSize(980, 660);
     resize(1180, 760);

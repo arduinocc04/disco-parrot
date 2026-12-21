@@ -31,19 +31,19 @@ git submodule update --init --recursive
 Build:
 ```sh
 mkdir -p build
-qmake6 -o build/Makefile disco-parrot-wallpaper.pro
+qmake6 -o build/Makefile disco-parrot.pro
 make -C build -j"$(nproc)"
 ```
 
 ## Usage
 ```sh
-./build/disco-parrot-wallpaper daemon
+./build/disco-parrot daemon
 ```
 The daemon stays running, repaints on each daily cutover, watches
 `~/.config/disco-parrot/config.json` for edits.
 
 ```text
-Usage: disco-parrot-wallpaper <command> [options]
+Usage: disco-parrot <command> [options]
 
 Commands:
   daemon    Start the native Wayland wallpaper daemon
@@ -57,7 +57,7 @@ Commands:
 Use `--output` to render a PNG and exit without creating a Wayland window:
 
 ```sh
-./build/disco-parrot-wallpaper preview \
+./build/disco-parrot preview \
   --at 2026-12-21T09:30 \
   --size 1920x1080 \
   --output /tmp/disco-preview.png

@@ -35,11 +35,11 @@ QString defaultStateFilePath()
     if (!xdgStateHome.isEmpty()) {
         const QString directory = QString::fromLocal8Bit(xdgStateHome);
         if (QDir::isAbsolutePath(directory)) {
-            return QDir(directory).filePath(QStringLiteral("disco-parrot-wallpaper/state.json"));
+            return QDir(directory).filePath(QStringLiteral("disco-parrot/state.json"));
         }
     }
     return QDir(QDir::homePath())
-        .filePath(QStringLiteral(".local/state/disco-parrot-wallpaper/state.json"));
+        .filePath(QStringLiteral(".local/state/disco-parrot/state.json"));
 }
 
 QString defaultSocketPath()
@@ -48,11 +48,11 @@ QString defaultSocketPath()
     if (!runtimeDirectory.isEmpty()) {
         const QString directory = QString::fromLocal8Bit(runtimeDirectory);
         if (QDir::isAbsolutePath(directory)) {
-            return QDir(directory).filePath(QStringLiteral("disco-parrot-wallpaper.sock"));
+            return QDir(directory).filePath(QStringLiteral("disco-parrot.sock"));
         }
     }
     return QDir(QDir::tempPath())
-        .filePath(QStringLiteral("disco-parrot-wallpaper-%1.sock")
+        .filePath(QStringLiteral("disco-parrot-%1.sock")
                       .arg(static_cast<qulonglong>(getuid())));
 }
 
