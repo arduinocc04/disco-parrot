@@ -23,7 +23,8 @@ this repository:
 - Qt's Wayland platform plugin (the program refuses to run on X11 or a
   non-Wayland Qt platform).
 - `qt6-base`, `make` for build
-#### Arch
+### Arch
+It's on AUR!
 - `aur sync disco-parrot-git`
 ### Manual
 
