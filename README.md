@@ -16,17 +16,18 @@ this repository:
   (`db/DiscoElysium.db`).
 
 ## Install
-### Requirements
+### Arch
+It's on AUR!
+- `aur sync disco-parrot-git`
+
+### Manual
+#### Requirements
 - A Wayland compositor with `wlr-layer-shell-unstable-v1` (e.g. Hyprland)
 - Qt 6 with the Qt GUI and SQLite SQL driver modules.
 - LayerShellQt 6.
 - Qt's Wayland platform plugin (the program refuses to run on X11 or a
   non-Wayland Qt platform).
 - `qt6-base`, `make` for build
-### Arch
-It's on AUR!
-- `aur sync disco-parrot-git`
-### Manual
 
 for Disco Elysium quotes db:
 ```sh
@@ -42,7 +43,7 @@ make -C build -j"$(nproc)"
 
 ## Usage
 ```sh
-./build/disco-parrot daemon
+disco-parrot daemon
 ```
 The daemon stays running, repaints on each daily cutover, watches
 `~/.config/disco-parrot/config.json` for edits.
@@ -62,7 +63,7 @@ Commands:
 Use `--output` to render a PNG and exit without creating a Wayland window:
 
 ```sh
-./build/disco-parrot preview \
+disco-parrot preview \
   --at 2026-12-21T09:30 \
   --size 1920x1080 \
   --output /tmp/disco-preview.png
