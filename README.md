@@ -20,7 +20,7 @@ this repository:
   non-Wayland Qt platform).
 - `qt6-base`, `make` for build
 #### Arch
-- `sudo pacman -S layer-shell-qt qt6-base make`
+- `aur sync disco-parrot-git`
 ### Manual
 
 for Disco Elysium quotes db:
