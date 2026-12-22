@@ -1,5 +1,9 @@
 # disco-parrot
 
+[![Version](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Farduinocc04%2Fdisco-parrot%2Fmain%2Fbadges%2Fversion.json)](https://github.com/arduinocc04/disco-parrot/tags)
+[![AUR](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Farduinocc04%2Fdisco-parrot%2Fmain%2Fbadges%2Faur.json)](https://aur.archlinux.org/packages/disco-parrot-git)
+[![License](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Farduinocc04%2Fdisco-parrot%2Fmain%2Fbadges%2Flicense.json)](LICENSE)
+
 A daily Disco Elysium quote on your wayland desktop.
 - users can curate their own list in the GUI.
 

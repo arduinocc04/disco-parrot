@@ -1,0 +1,49 @@
+name: Update README badges
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "*"
+    paths-ignore:
+      - "badges/**"
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-readme-badges
+  cancel-in-progress: false
+
+jobs:
+  update-badges:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Generate badge data
+        env:
+          AUR_PACKAGE: disco-parrot-git
+        run: python3 .github/scripts/update_badges.py
+
+      - name: Commit badge updates
+        run: |
+          if [ -z "$(git status --porcelain -- badges)" ]; then
+            echo "Badges are already up to date."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add badges
+          git commit -m "chore: update README badges [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
